@@ -1,18 +1,15 @@
-
-from django.shortcuts import render, redirect
-from django.views.generic import ListView, CreateView, UpdateView, DeleteView
 from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin, UserPassesTestMixin
-from django.core.exceptions import PermissionDenied
-from django.db.models import Q
-from .models import Building, Department, Floor
-from .forms import BuildingForm, DepartmentForm, DepartmentForm, FloorForm
-from accounts.audit_log_service import create_audit_log, serialize_instance
-from accounts.models import AuditLog, Profile
+from django.core.exceptions import PermissionDenied, ValidationError
+from django.shortcuts import redirect
+from django.views.generic import CreateView, DeleteView, ListView, UpdateView
+
 from accounts.permissions import user_has_any_role_permission, user_has_role_permission
 
+from . import selectors, services
+from .forms import BuildingForm, DepartmentForm, FloorForm
+from .models import Building, Department, Floor
 
-# Create your views here.
 
 def _get_filter_value(params, key):
     return (params.get(key) or '').strip()
@@ -55,6 +52,17 @@ def _label_from_queryset(queryset, value, fallback='', attr_name=None):
     return fallback or value
 
 
+def _attach_validation_error_to_form(form, exc: ValidationError) -> None:
+    if hasattr(exc, 'message_dict'):
+        for field, messages_list in exc.message_dict.items():
+            target_field = field if field in form.fields else None
+            for msg in messages_list:
+                form.add_error(target_field, msg)
+        return
+    for msg in exc.messages:
+        form.add_error(None, msg)
+
+
 NAME_ORDERING_FILTER_LABELS = {
     'name': 'الاسم تصاعدياً',
     '-name': 'الاسم تنازلياً',
@@ -88,37 +96,6 @@ class SystemSetupRequiredMixin(LoginRequiredMixin, UserPassesTestMixin):
         raise PermissionDenied("ليس لديك صلاحية إدارة تهيئة النظام.")
 
 
-class AuditSetupChangeMixin:
-    def form_valid(self, form):
-        old_data = None
-        if getattr(self, 'object', None) and self.object:
-            old_data = serialize_instance(self.object)
-        response = super().form_valid(form)
-        action_type = AuditLog.ACTION_UPDATE if old_data else AuditLog.ACTION_CREATE
-        create_audit_log(
-            self.request.user,
-            action_type,
-            self.object,
-            old_data=old_data,
-            new_data=serialize_instance(self.object),
-            description=f"تم {'تعديل' if old_data else 'إنشاء'} {self.object._meta.verbose_name}: {self.object}",
-            request=self.request,
-        )
-        return response
-
-
-class AuditSetupDeleteMixin:
-    def audit_delete(self, request, obj):
-        create_audit_log(
-            request.user,
-            AuditLog.ACTION_DELETE,
-            obj,
-            old_data=serialize_instance(obj),
-            description=f"تم حذف {obj._meta.verbose_name}: {obj}",
-            request=request,
-        )
-
-
 class BuildingsList(SystemSetupRequiredMixin, ListView):
     required_role_permissions = ('can_view_organization_structure', 'can_manage_buildings')
     model = Building
@@ -126,18 +103,10 @@ class BuildingsList(SystemSetupRequiredMixin, ListView):
     context_object_name = 'buildings'
 
     def get_queryset(self):
-        queryset = Building.objects.all()
-        query = _get_filter_value(self.request.GET, 'q')
-        if query:
-            queryset = queryset.filter(Q(name__icontains=query) | Q(description__icontains=query))
-        ordering = _get_filter_value(self.request.GET, 'ordering')
-        ordering_map = {
-            'name': 'name',
-            '-name': '-name',
-            'newest': '-id',
-            'oldest': 'id',
-        }
-        return queryset.order_by(ordering_map.get(ordering, 'name'))
+        return selectors.building_list(
+            q=_get_filter_value(self.request.GET, 'q'),
+            ordering=_get_filter_value(self.request.GET, 'ordering'),
+        )
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
@@ -161,35 +130,67 @@ class BuildingsList(SystemSetupRequiredMixin, ListView):
         context['applied_filters_count'] = len(applied_filters)
         return context
 
-class AddBuilding(AuditSetupChangeMixin, SystemSetupRequiredMixin, CreateView):
+
+class AddBuilding(SystemSetupRequiredMixin, CreateView):
     required_role_permissions = ('can_manage_buildings',)
     model = Building
     form_class = BuildingForm
     template_name = 'add.html'
     success_url = '/hospital_units/buildings'
 
-class EditBuilding(AuditSetupChangeMixin, SystemSetupRequiredMixin, UpdateView):
+    def form_valid(self, form):
+        try:
+            self.object = services.building_create(
+                name=form.cleaned_data['name'],
+                description=form.cleaned_data.get('description'),
+                user=self.request.user,
+                request=self.request,
+            )
+        except ValidationError as exc:
+            _attach_validation_error_to_form(form, exc)
+            return self.form_invalid(form)
+        return redirect(self.get_success_url())
+
+
+class EditBuilding(SystemSetupRequiredMixin, UpdateView):
     required_role_permissions = ('can_manage_buildings',)
     model = Building
     form_class = BuildingForm
     template_name = 'edit.html'
     success_url = '/hospital_units/buildings'
 
-class DeleteBuilding(AuditSetupDeleteMixin, SystemSetupRequiredMixin, DeleteView):
+    def form_valid(self, form):
+        try:
+            self.object = services.building_update(
+                building=self.get_object(),
+                name=form.cleaned_data['name'],
+                description=form.cleaned_data.get('description'),
+                user=self.request.user,
+                request=self.request,
+            )
+        except ValidationError as exc:
+            _attach_validation_error_to_form(form, exc)
+            return self.form_invalid(form)
+        return redirect(self.get_success_url())
+
+
+class DeleteBuilding(SystemSetupRequiredMixin, DeleteView):
     required_role_permissions = ('can_manage_buildings',)
     model = Building
     success_url = '/hospital_units/buildings'
 
-
     def post(self, request, *args, **kwargs):
-        building = self.get_object()
-        if building.floors.exists():
-            print(f'Building {building.name} has {building.floors.count()} floors and cannot be deleted.')
-            messages.error(request, "لا يمكن حذف هذا المبنى لأنه مرتبط بأقسام في المستشفى.")
+        self.object = self.get_object()
+        try:
+            services.building_delete(
+                building=self.object,
+                user=request.user,
+                request=request,
+            )
+        except ValidationError as exc:
+            messages.error(request, exc.messages[0])
             return redirect('buildings')
-        self.audit_delete(request, building)
-        return super().post(request, *args, **kwargs)
-    
+        return redirect(self.get_success_url())
 
 
 class FloorsList(SystemSetupRequiredMixin, ListView):
@@ -199,28 +200,15 @@ class FloorsList(SystemSetupRequiredMixin, ListView):
     context_object_name = 'floors'
 
     def get_queryset(self):
-        queryset = Floor.objects.select_related('building')
-        query = _get_filter_value(self.request.GET, 'q')
-        if query:
-            queryset = queryset.filter(Q(name__icontains=query) | Q(description__icontains=query))
-
-        building = _get_filter_value(self.request.GET, 'building')
-        if building.isdigit():
-            queryset = queryset.filter(building_id=int(building))
-
-        ordering = _get_filter_value(self.request.GET, 'ordering')
-        ordering_map = {
-            'name': 'name',
-            '-name': '-name',
-            'building': 'building__name',
-            'newest': '-id',
-            'oldest': 'id',
-        }
-        return queryset.order_by(ordering_map.get(ordering, 'building__name'), 'name')
+        return selectors.floor_list(
+            q=_get_filter_value(self.request.GET, 'q'),
+            building_id=_get_filter_value(self.request.GET, 'building'),
+            ordering=_get_filter_value(self.request.GET, 'ordering'),
+        )
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        building_options = list(Building.objects.order_by('name'))
+        building_options = selectors.building_options_list()
         context['can_manage_floors'] = user_has_role_permission(self.request.user, 'can_manage_floors')
         context['filters'] = {
             'q': _get_filter_value(self.request.GET, 'q'),
@@ -250,36 +238,69 @@ class FloorsList(SystemSetupRequiredMixin, ListView):
         context['building_options'] = building_options
         return context
 
-class AddFloor(AuditSetupChangeMixin, SystemSetupRequiredMixin, CreateView):
+
+class AddFloor(SystemSetupRequiredMixin, CreateView):
     required_role_permissions = ('can_manage_floors',)
     model = Floor
     form_class = FloorForm
     template_name = 'add.html'
     success_url = '/hospital_units/floors'
 
+    def form_valid(self, form):
+        try:
+            self.object = services.floor_create(
+                building=form.cleaned_data['building'],
+                name=form.cleaned_data['name'],
+                description=form.cleaned_data.get('description'),
+                user=self.request.user,
+                request=self.request,
+            )
+        except ValidationError as exc:
+            _attach_validation_error_to_form(form, exc)
+            return self.form_invalid(form)
+        return redirect(self.get_success_url())
 
-class EditFloor(AuditSetupChangeMixin, SystemSetupRequiredMixin, UpdateView):
+
+class EditFloor(SystemSetupRequiredMixin, UpdateView):
     required_role_permissions = ('can_manage_floors',)
     model = Floor
     form_class = FloorForm
     template_name = 'edit.html'
     success_url = '/hospital_units/floors'
 
+    def form_valid(self, form):
+        try:
+            self.object = services.floor_update(
+                floor=self.get_object(),
+                building=form.cleaned_data['building'],
+                name=form.cleaned_data['name'],
+                description=form.cleaned_data.get('description'),
+                user=self.request.user,
+                request=self.request,
+            )
+        except ValidationError as exc:
+            _attach_validation_error_to_form(form, exc)
+            return self.form_invalid(form)
+        return redirect(self.get_success_url())
 
-class DeleteFloor(AuditSetupDeleteMixin, SystemSetupRequiredMixin, DeleteView):
+
+class DeleteFloor(SystemSetupRequiredMixin, DeleteView):
     required_role_permissions = ('can_manage_floors',)
     model = Floor
     success_url = '/hospital_units/floors/'
 
     def post(self, request, *args, **kwargs):
-        floor = self.get_object()
-        if floor.departments.exists():
-            print(f'Floor {floor.name} has {floor.departments.count()} departments and cannot be deleted.')
-            messages.error(request, "لا يمكن حذف هذا الطابق لأنه مرتبط بأقسام في المستشفى.")
+        self.object = self.get_object()
+        try:
+            services.floor_delete(
+                floor=self.object,
+                user=request.user,
+                request=request,
+            )
+        except ValidationError as exc:
+            messages.error(request, exc.messages[0])
             return redirect('floors')
-        self.audit_delete(request, floor)
-        return super().post(request, *args, **kwargs)       
-    
+        return redirect(self.get_success_url())
 
 
 class DepartmentsList(SystemSetupRequiredMixin, ListView):
@@ -289,55 +310,19 @@ class DepartmentsList(SystemSetupRequiredMixin, ListView):
     context_object_name = 'departments'
 
     def get_queryset(self):
-        queryset = Department.objects.select_related(
-            'floor',
-            'floor__building',
-            'managed_by',
-            'managed_by__user',
+        return selectors.department_list(
+            q=_get_filter_value(self.request.GET, 'q'),
+            building_id=_get_filter_value(self.request.GET, 'building'),
+            floor_id=_get_filter_value(self.request.GET, 'floor'),
+            manager_id=_get_filter_value(self.request.GET, 'manager'),
+            ordering=_get_filter_value(self.request.GET, 'ordering'),
         )
-        query = _get_filter_value(self.request.GET, 'q')
-        if query:
-            queryset = queryset.filter(
-                Q(name__icontains=query)
-                | Q(floor__name__icontains=query)
-                | Q(floor__building__name__icontains=query)
-            )
-
-        building = _get_filter_value(self.request.GET, 'building')
-        if building.isdigit():
-            queryset = queryset.filter(floor__building_id=int(building))
-
-        floor = _get_filter_value(self.request.GET, 'floor')
-        if floor.isdigit():
-            queryset = queryset.filter(floor_id=int(floor))
-
-        manager = _get_filter_value(self.request.GET, 'manager')
-        if manager.isdigit():
-            queryset = queryset.filter(managed_by__id=int(manager))
-
-        ordering = _get_filter_value(self.request.GET, 'ordering')
-        ordering_map = {
-            'name': 'name',
-            '-name': '-name',
-            'building': 'floor__building__name',
-            'floor': 'floor__name',
-            'manager': 'managed_by__user__first_name',
-            'newest': '-id',
-            'oldest': 'id',
-        }
-        return queryset.distinct().order_by(ordering_map.get(ordering, 'name'), 'name')
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        building_options = list(Building.objects.order_by('name'))
-        floor_options = list(Floor.objects.select_related('building').order_by('building__name', 'name'))
-        manager_options = list(Profile.objects.filter(
-            managing_department__isnull=False,
-        ).select_related('user', 'managing_department').order_by(
-            'user__first_name',
-            'user__last_name',
-            'user__username',
-        ))
+        building_options = selectors.building_options_list()
+        floor_options = selectors.floor_options_list()
+        manager_options = selectors.department_manager_options_list()
         context['can_manage_departments'] = user_has_role_permission(self.request.user, 'can_manage_departments')
         context['filters'] = {
             'q': _get_filter_value(self.request.GET, 'q'),
@@ -385,32 +370,70 @@ class DepartmentsList(SystemSetupRequiredMixin, ListView):
         context['manager_options'] = manager_options
         return context
 
-class AddDepartment(AuditSetupChangeMixin, SystemSetupRequiredMixin, CreateView):
+
+class AddDepartment(SystemSetupRequiredMixin, CreateView):
     required_role_permissions = ('can_manage_departments',)
     model = Department
     form_class = DepartmentForm
     template_name = 'add.html'
     success_url = '/hospital_units/departments/'
 
+    def form_valid(self, form):
+        try:
+            self.object = services.department_create(
+                floor=form.cleaned_data['floor'],
+                name=form.cleaned_data['name'],
+                rooms_count=form.cleaned_data.get('rooms_count'),
+                beds_count=form.cleaned_data.get('beds_count'),
+                bathrooms_count=form.cleaned_data.get('bathrooms_count'),
+                user=self.request.user,
+                request=self.request,
+            )
+        except ValidationError as exc:
+            _attach_validation_error_to_form(form, exc)
+            return self.form_invalid(form)
+        return redirect(self.get_success_url())
 
-class EditDepartment(AuditSetupChangeMixin, SystemSetupRequiredMixin, UpdateView):
+
+class EditDepartment(SystemSetupRequiredMixin, UpdateView):
     required_role_permissions = ('can_manage_departments',)
     model = Department
     form_class = DepartmentForm
     template_name = 'edit.html'
     success_url = '/hospital_units/departments/'
 
+    def form_valid(self, form):
+        try:
+            self.object = services.department_update(
+                department=self.get_object(),
+                floor=form.cleaned_data['floor'],
+                name=form.cleaned_data['name'],
+                rooms_count=form.cleaned_data.get('rooms_count'),
+                beds_count=form.cleaned_data.get('beds_count'),
+                bathrooms_count=form.cleaned_data.get('bathrooms_count'),
+                user=self.request.user,
+                request=self.request,
+            )
+        except ValidationError as exc:
+            _attach_validation_error_to_form(form, exc)
+            return self.form_invalid(form)
+        return redirect(self.get_success_url())
 
-class DeleteDepartment(AuditSetupDeleteMixin, SystemSetupRequiredMixin, DeleteView):
+
+class DeleteDepartment(SystemSetupRequiredMixin, DeleteView):
     required_role_permissions = ('can_manage_departments',)
     model = Department
     success_url = '/hospital_units/departments/'
 
     def post(self, request, *args, **kwargs):
-        department = self.get_object()
-        if department.managed_by.exists():
-            print(f'Department {department.name} has {department.managed_by.count()} profiles and cannot be deleted.')
-            messages.error(request, "لا يمكن حذف هذا القسم لأنه مرتبط بملفات تعريف المستخدمين.")
+        self.object = self.get_object()
+        try:
+            services.department_delete(
+                department=self.object,
+                user=request.user,
+                request=request,
+            )
+        except ValidationError as exc:
+            messages.error(request, exc.messages[0])
             return redirect('departments')
-        self.audit_delete(request, department)
-        return super().post(request, *args, **kwargs)
+        return redirect(self.get_success_url())
