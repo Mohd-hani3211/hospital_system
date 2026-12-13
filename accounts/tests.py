@@ -1,24 +1,92 @@
-from django.contrib.auth.models import User
-from django.test import TestCase
-from django.urls import reverse
+import json
+import tempfile
+from datetime import timedelta
+from pathlib import Path
+from unittest.mock import patch
 
+from django.contrib.auth.models import Permission, User
+from django.core.cache import cache
+from django.core.exceptions import PermissionDenied, ValidationError
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.http import Http404
+from django.test import RequestFactory, TestCase, override_settings
+from django.urls import reverse
+from django.utils import timezone
+
+from accounts import selectors, services
 from accounts.forms import JobTitlePermissionForm
 from accounts.models import (
     ApprovalDelegation,
     ApprovalLevel,
     ApprovalWorkflow,
+    AuditLog,
     JobTitle,
     JobTitlePermission,
     Profile,
     Specialty,
+    SystemSettings,
+    UserPermissionOverride,
 )
 from hospital_units.models import Building, Department, Floor
-from maintenance.models import MaintenanceRequest, SparePartApproval, SparePartRequest
+from maintenance.models import (
+    CompleteReportApproval,
+    MaintenanceRequest,
+    Notification,
+    SparePartApproval,
+    SparePartRequest,
+    complete_report as CompleteReport,
+)
 from maintenance.views import can_user_approve_spare_part_request
+
+
+class AccountsTestMixin:
+    def create_job_permission(self, title, **permission_flags):
+        job_title = JobTitle.objects.create(title_name=title)
+        permission = JobTitlePermission.objects.create(job_title=job_title, **permission_flags)
+        return job_title, permission
+
+    def create_employee(
+        self,
+        username,
+        *,
+        password='password123',
+        first_name='',
+        last_name='',
+        email='',
+        is_active=True,
+        is_superuser=False,
+        job_title=None,
+        specialty=None,
+        managing_department=None,
+        phone_number='700000001',
+        employee_id=None,
+        **permission_flags,
+    ):
+        if job_title is None:
+            job_title, _ = self.create_job_permission(f'Role-{username}', **permission_flags)
+        user = User.objects.create_user(
+            username=username,
+            password=password,
+            first_name=first_name,
+            last_name=last_name,
+            email=email,
+            is_active=is_active,
+            is_superuser=is_superuser,
+        )
+        profile = Profile.objects.create(
+            user=user,
+            job_title=job_title,
+            specialty=specialty,
+            managing_department=managing_department,
+            phone_number=phone_number,
+            employee_id=employee_id,
+        )
+        return user, profile
 
 
 class ApprovalHierarchySettingsTests(TestCase):
     def setUp(self):
+        cache.set('licensing:system_status:valid', True, timeout=7200)
         self.admin_job = JobTitle.objects.create(title_name='System Manager')
         JobTitlePermission.objects.create(job_title=self.admin_job, can_manage_system_setup=True)
         self.admin_user = User.objects.create_user(username='admin', password='password')
@@ -29,6 +97,9 @@ class ApprovalHierarchySettingsTests(TestCase):
             employee_id='ADMIN-1',
         )
         self.client.force_login(self.admin_user)
+
+    def tearDown(self):
+        cache.delete('licensing:system_status:valid')
 
     def create_job_permission(self, title, **permission_flags):
         job_title = JobTitle.objects.create(title_name=title)
@@ -198,3 +269,799 @@ class ApprovalHierarchySettingsTests(TestCase):
 
         second_permission.refresh_from_db()
         self.assertTrue(can_user_approve_spare_part_request(spare_request, second_permission))
+
+
+class AccountsSelectorsTests(AccountsTestMixin, TestCase):
+    def setUp(self):
+        self.building = Building.objects.create(name='North Wing', description='Medical building')
+        self.floor = Floor.objects.create(building=self.building, name='Second Floor', description='Surgical')
+        self.department = Department.objects.create(floor=self.floor, name='ICU')
+        self.specialty = Specialty.objects.create(name='Biomedical', description='Medical devices')
+        self.other_specialty = Specialty.objects.create(name='HVAC', description='Air conditioning')
+
+        self.admin_user, self.admin_profile = self.create_employee(
+            'sysadmin',
+            first_name='Ahmad',
+            last_name='Nasser',
+            email='admin@example.com',
+            employee_id='EMP-001',
+            phone_number='711111111',
+            can_manage_system_setup=True,
+        )
+        self.manager_job, _ = self.create_job_permission(
+            'Department Head',
+            is_department_manager=True,
+            can_view_employees=True,
+            can_approve_purchase_order=True,
+        )
+        self.manager_user, self.manager_profile = self.create_employee(
+            'mgr_user',
+            first_name='Badr',
+            last_name='Salim',
+            email='mgr@example.com',
+            job_title=self.manager_job,
+            managing_department=self.department,
+            employee_id='EMP-002',
+            phone_number='722222222',
+        )
+        self.engineer_job, _ = self.create_job_permission(
+            'Field Engineer',
+            is_engineer=True,
+            can_view_audit_log=True,
+        )
+        self.engineer_user, self.engineer_profile = self.create_employee(
+            'eng_user',
+            first_name='Zaid',
+            last_name='Omar',
+            email='eng@example.com',
+            is_active=False,
+            job_title=self.engineer_job,
+            specialty=self.specialty,
+            employee_id='EMP-003',
+            phone_number='733333333',
+        )
+
+    def test_permission_wrappers_and_overrides(self):
+        field_names = selectors.get_permission_field_names()
+        self.assertIn('can_manage_system_setup', field_names)
+        self.assertIn('can_view_employees', field_names)
+
+        metadata = selectors.get_permission_field_metadata()
+        self.assertTrue(any(item['name'] == 'can_view_employees' for item in metadata))
+        self.assertEqual(
+            selectors.get_system_setup_permissions()['role_field'],
+            'can_manage_system_setup',
+        )
+
+        self.assertTrue(selectors.is_system_admin(user=self.admin_user))
+        self.assertTrue(selectors.user_can_manage_system_setup(user=self.admin_user))
+        self.assertFalse(selectors.is_system_admin(user=self.engineer_user))
+        self.assertTrue(selectors.user_can_view_audit_log(user=self.engineer_user))
+        self.assertFalse(selectors.user_can_manage_permission_overrides(user=self.engineer_user))
+        self.assertTrue(selectors.user_has_any_role_permission(
+            user=self.manager_user,
+            role_fields=('can_view_employees', 'can_delete_employees'),
+        ))
+
+        UserPermissionOverride.objects.create(
+            user=self.engineer_user,
+            permission_name='can_manage_user_permissions',
+            action=UserPermissionOverride.ACTION_GRANT,
+        )
+        UserPermissionOverride.objects.create(
+            user=self.manager_user,
+            permission_name='can_view_employees',
+            action=UserPermissionOverride.ACTION_DENY,
+        )
+
+        self.assertTrue(selectors.user_can_manage_permission_overrides(user=self.engineer_user))
+        self.assertTrue(selectors.user_permission_is_denied(user=self.manager_user, permission_name='can_view_employees'))
+        self.assertTrue(selectors.user_permission_override_matches(
+            user=self.engineer_user,
+            permission_name='can_manage_user_permissions',
+            action=UserPermissionOverride.ACTION_GRANT,
+        ))
+        grants, denies = selectors.get_user_permission_override_sets(user=self.engineer_user)
+        self.assertIn('can_manage_user_permissions', grants)
+        self.assertEqual(denies, set())
+
+        effective_mgr = selectors.get_effective_permissions(user=self.manager_user)
+        self.assertFalse(effective_mgr.can_view_employees)
+        self.assertIsNotNone(selectors.get_user_role_permissions(user=self.manager_user))
+
+        admins = selectors.get_system_setup_admin_users()
+        self.assertEqual(admins, [self.admin_user])
+        self.assertEqual(selectors.get_system_setup_admin_users(exclude_user=self.admin_user), [])
+
+    def test_employee_queries_and_options(self):
+        self.assertEqual(list(selectors.employee_list(q='EMP-002')), [self.manager_user])
+        self.assertEqual(list(selectors.employee_list(job_title=str(self.engineer_job.pk))), [self.engineer_user])
+        self.assertEqual(list(selectors.employee_list(department=str(self.department.pk))), [self.manager_user])
+        self.assertEqual(list(selectors.employee_list(status='inactive')), [self.engineer_user])
+        self.assertEqual(list(selectors.employee_list(is_engineer='1')), [self.engineer_user])
+        self.assertEqual(list(selectors.employee_list(is_department_manager='1')), [self.manager_user])
+        self.assertEqual(
+            list(selectors.employee_list(ordering='-name')),
+            [self.engineer_user, self.manager_user, self.admin_user],
+        )
+
+        self.assertEqual(selectors.employee_detail(pk=self.manager_user.pk), self.manager_user)
+        with self.assertRaises(Http404):
+            selectors.employee_detail(pk=999999)
+
+        job_map = selectors.get_job_permissions_map()
+        self.assertTrue(job_map[str(self.manager_job.pk)]['is_manager'])
+        self.assertTrue(job_map[str(self.engineer_job.pk)]['is_engineer'])
+        self.assertIn(self.manager_job, selectors.job_title_options_list())
+        self.assertIn(self.department, selectors.department_options_list())
+        self.assertFalse(selectors.user_has_assigned_tasks(user=self.engineer_user))
+
+    def test_job_title_specialty_and_audit_log_queries(self):
+        self.assertEqual(list(selectors.job_title_list(q='Field')), [self.engineer_job])
+        self.assertEqual(list(selectors.job_title_list(is_engineer='1')), [self.engineer_job])
+        self.assertEqual(list(selectors.job_title_list(is_department_manager='1')), [self.manager_job])
+        self.assertEqual(list(selectors.job_title_list(employee_permissions='1')), [self.manager_job])
+        self.assertEqual(selectors.job_title_detail(pk=self.manager_job.pk), self.manager_job)
+        self.assertEqual(list(selectors.job_title_employees(job_title=self.manager_job)), [self.manager_profile])
+        self.assertIsNotNone(selectors.get_job_title_permissions_or_none(job_title=self.manager_job))
+
+        bare_job = JobTitle.objects.create(title_name='Bare Role')
+        self.assertIsNone(selectors.get_job_title_permissions_or_none(job_title=bare_job))
+        self.assertTrue(selectors.job_title_name_exists(title_name='field engineer'))
+        self.assertFalse(selectors.job_title_name_exists(title_name='field engineer', exclude_pk=self.engineer_job.pk))
+
+        self.assertEqual(list(selectors.specialty_list(q='Medical')), [self.specialty])
+        self.assertEqual(list(selectors.specialty_list(ordering='-name')), [self.other_specialty, self.specialty])
+        self.assertEqual(selectors.specialty_detail(pk=self.specialty.pk), self.specialty)
+
+        log1 = AuditLog.objects.create(
+            user=self.admin_user,
+            action_type=AuditLog.ACTION_CREATE,
+            model_name='JobTitle',
+            object_id='1',
+            description='Created role',
+        )
+        log2 = AuditLog.objects.create(
+            user=self.manager_user,
+            action_type=AuditLog.ACTION_UPDATE,
+            model_name='Specialty',
+            object_id='2',
+            description='Updated specialty',
+        )
+        today = timezone.localdate().isoformat()
+        self.assertEqual(list(selectors.audit_log_list(user_query='sysadmin')), [log1])
+        self.assertEqual(list(selectors.audit_log_list(action_type=AuditLog.ACTION_UPDATE)), [log2])
+        self.assertEqual(list(selectors.audit_log_list(model_name='JobTitle')), [log1])
+        self.assertEqual(set(selectors.audit_log_list(date_from=today, date_to=today)), {log1, log2})
+        self.assertEqual(selectors.audit_log_detail(pk=log1.pk), log1)
+        self.assertEqual(set(selectors.audit_log_model_names()), {'JobTitle', 'Specialty'})
+
+    def test_employee_context_permission_builders_and_approval_helpers(self):
+        level1 = ApprovalLevel.objects.create(
+            workflow_type=ApprovalWorkflow.PURCHASE,
+            order_number=1,
+            job_title=self.manager_job,
+        )
+        level2 = ApprovalLevel.objects.create(
+            workflow_type=ApprovalWorkflow.PURCHASE,
+            order_number=2,
+            job_title=self.engineer_job,
+        )
+        ApprovalDelegation.objects.create(source_job_title=self.manager_job, approval_level=level2)
+        UserPermissionOverride.objects.create(
+            user=self.manager_user,
+            permission_name=f'approval_level:{level1.pk}',
+            action=UserPermissionOverride.ACTION_DENY,
+        )
+
+        maint_req = MaintenanceRequest.objects.create(
+            description='Monitor calibration',
+            requester=self.manager_user,
+            department=self.department,
+            required_specialty=self.specialty,
+            assigned_technician=self.engineer_profile,
+            status='awaiting_parts',
+        )
+        spare_req = SparePartRequest.objects.create(
+            maintenance_request=maint_req,
+            engineer=self.engineer_profile,
+            order_kind='purchase_requisition',
+            description='Sensor cable',
+            status='awaiting_for_accepenace',
+            acceptance=0,
+        )
+        Notification.objects.create(recipient=self.engineer_user, message='Assigned task')
+
+        context = selectors.get_employee_context(employee=self.engineer_user)
+        self.assertEqual(context['employee'], self.engineer_user)
+        self.assertEqual(context['stats']['assigned_requests'], 1)
+        self.assertEqual(context['stats']['spare_part_requests'], 1)
+        self.assertEqual(context['stats']['unread_notifications'], 1)
+        self.assertIn('مهندس', context['role_data']['role_labels'])
+
+        override_data = selectors.get_employee_permission_override_data(employee=self.manager_user)
+        self.assertEqual(override_data['summary']['approval_deny_count'], 1)
+        self.assertTrue(override_data['approval_sections'])
+
+        mgmt_data = selectors.build_user_permission_management_data(employee=self.manager_user)
+        self.assertIn('can_view_employees', mgmt_data['manageable_permission_names'])
+        self.assertIn(f'approval_level:{level1.pk}', mgmt_data['manageable_permission_names'])
+
+        groups = selectors.enabled_job_title_permission_groups(permissions=self.manager_job.permissions)
+        self.assertTrue(groups)
+        self.assertEqual(selectors.enabled_job_title_permission_groups(permissions=None), [])
+
+        approval_summary = selectors.job_title_approval_summary(job_title=self.manager_job)
+        self.assertEqual(len(approval_summary['delegated_levels']), 1)
+
+        config = selectors.get_approval_workflow_config(workflow_type=ApprovalWorkflow.PURCHASE)
+        self.assertEqual(config['spare_order_kind'], 'purchase_requisition')
+        with self.assertRaises(ValidationError):
+            selectors.get_approval_workflow_config(workflow_type='unknown')
+
+        sections = selectors.approval_hierarchy_sections()
+        self.assertEqual(sections[0]['next_order_number'], 3)
+        self.assertIsNotNone(selectors.approval_level_removal_error(level=level1, config=config))
+
+        SparePartApproval.objects.create(
+            request=spare_req,
+            approver=self.admin_user,
+            approval_level=level2,
+            decision='accepted',
+        )
+        self.assertIn('سجلات تعميد طلبات قطع غيار', selectors.approval_level_removal_error(level=level2, config=config))
+
+    def test_global_search_results_and_system_wrappers(self):
+        self.assertEqual(selectors.global_search_results(user=self.admin_user, query='a'), [])
+
+        maint_req = MaintenanceRequest.objects.create(
+            description='Defibrillator battery failure',
+            requester=self.manager_user,
+            department=self.department,
+            required_specialty=self.specialty,
+            assigned_technician=self.engineer_profile,
+        )
+        results = selectors.global_search_results(user=self.admin_user, query='Defibrillator')
+        self.assertTrue(any(item['type'] == 'طلب صيانة' and f'#{maint_req.pk}' in item['title'] for item in results))
+
+        emp_results = selectors.global_search_results(user=self.admin_user, query='EMP-002')
+        self.assertTrue(any(item['type'] == 'موظف' for item in emp_results))
+
+        limited_results = selectors.global_search_results(user=self.engineer_user, query='EMP-002')
+        self.assertFalse(any(item['type'] == 'موظف' for item in limited_results))
+
+        self.assertEqual(selectors.get_system_settings().system_name, 'نظام إدارة الصيانة الطبية')
+        with tempfile.TemporaryDirectory() as tmpdir, override_settings(BACKUP_ROOT=tmpdir):
+            backup_path = Path(tmpdir) / 'backup_2026_12_13_120000.json'
+            backup_path.write_text('[]', encoding='utf-8')
+            self.assertEqual(len(selectors.get_backups_list()), 1)
+            self.assertEqual(selectors.get_backup_file_path(filename=backup_path.name), backup_path.resolve())
+            self.assertIsNone(selectors.get_backup_file_path(filename='../evil.json'))
+
+
+class AccountsServicesTests(AccountsTestMixin, TestCase):
+    def setUp(self):
+        self.building = Building.objects.create(name='Main')
+        self.floor = Floor.objects.create(building=self.building, name='First')
+        self.department = Department.objects.create(floor=self.floor, name='Radiology')
+        self.specialty = Specialty.objects.create(name='Imaging', description='X-Ray & MRI')
+
+        self.admin_user, _ = self.create_employee(
+            'root_admin',
+            first_name='Root',
+            last_name='Admin',
+            phone_number='711111111',
+            employee_id='ROOT-1',
+            can_manage_system_setup=True,
+        )
+        self.staff_job, _ = self.create_job_permission('Technician', can_add_maintenance=True)
+
+    def test_employee_crud_toggle_and_password_services(self):
+        with self.assertRaises(ValidationError):
+            services.employee_create(
+                username='bad_emp',
+                password='',
+                job_title=self.staff_job,
+                phone_number='712345678',
+            )
+
+        employee = services.employee_create(
+            username='new_emp',
+            password='secret123',
+            first_name='Ali',
+            last_name='Hassan',
+            email='ali@example.com',
+            job_title=self.staff_job,
+            phone_number='712345678',
+            employee_id='EMP-NEW',
+            actor=self.admin_user,
+        )
+        self.assertTrue(employee.check_password('secret123'))
+        self.assertEqual(employee.profile.employee_id, 'EMP-NEW')
+        self.assertTrue(AuditLog.objects.filter(action_type=AuditLog.ACTION_CREATE, object_id=str(employee.pk)).exists())
+
+        updated = services.employee_update(
+            employee=employee,
+            username='new_emp',
+            first_name='Ali Updated',
+            last_name='Hassan',
+            email='ali2@example.com',
+            password=None,
+            job_title=self.staff_job,
+            phone_number='712345679',
+            employee_id='EMP-NEW',
+            actor=self.admin_user,
+        )
+        self.assertEqual(updated.first_name, 'Ali Updated')
+        self.assertTrue(updated.check_password('secret123'))
+
+        # Last system admin guard on demotion / deletion / deactivation
+        with self.assertRaises(PermissionDenied):
+            services.employee_update(
+                employee=self.admin_user,
+                username='root_admin',
+                job_title=self.staff_job,
+                phone_number='711111111',
+                employee_id='ROOT-1',
+                actor=self.admin_user,
+            )
+        with self.assertRaises(PermissionDenied):
+            services.employee_delete(employee=self.admin_user, actor=self.admin_user)
+
+        with self.assertRaises(ValidationError):
+            services.employee_toggle_active(employee=self.admin_user, actor=self.admin_user)
+
+        toggled = services.employee_toggle_active(employee=employee, actor=self.admin_user)
+        self.assertFalse(toggled.is_active)
+
+        with self.assertRaises(ValidationError):
+            services.change_user_password(user=employee, new_password='newpass123', old_password='wrong')
+        with self.assertRaises(ValidationError):
+            services.change_user_password(user=employee, new_password='12')
+        services.change_user_password(user=employee, new_password='newpass123', old_password='secret123')
+        employee.refresh_from_db()
+        self.assertTrue(employee.check_password('newpass123'))
+        self.assertTrue(AuditLog.objects.filter(action_type=AuditLog.ACTION_PASSWORD_CHANGE, object_id=str(employee.pk)).exists())
+
+        services.employee_delete(employee=employee, actor=self.admin_user)
+        self.assertFalse(User.objects.filter(pk=employee.pk).exists())
+
+    def test_user_permission_overrides_update_service(self):
+        employee, _ = self.create_employee('override_emp', job_title=self.staff_job, phone_number='744444444')
+
+        with self.assertRaises(ValidationError):
+            services.user_permission_overrides_update(
+                employee=self.admin_user,
+                grant_permissions=['can_view_employees'],
+                deny_permissions=[],
+                actor=self.admin_user,
+            )
+        with self.assertRaises(ValidationError):
+            services.user_permission_overrides_update(
+                employee=employee,
+                grant_permissions=['can_view_employees'],
+                deny_permissions=['can_view_employees'],
+                actor=self.admin_user,
+            )
+        with self.assertRaises(PermissionDenied):
+            services.user_permission_overrides_update(
+                employee=self.admin_user,
+                grant_permissions=[],
+                deny_permissions=['can_manage_system_setup'],
+                actor=employee,
+            )
+
+        UserPermissionOverride.objects.create(
+            user=employee,
+            permission_name='can_view_audit_log',
+            action=UserPermissionOverride.ACTION_GRANT,
+        )
+        created = services.user_permission_overrides_update(
+            employee=employee,
+            grant_permissions=['can_view_employees'],
+            deny_permissions=['can_add_maintenance'],
+            manageable_permission_names={'can_view_employees', 'can_add_maintenance'},
+            actor=self.admin_user,
+        )
+        self.assertEqual(len(created), 2)
+        self.assertTrue(UserPermissionOverride.objects.filter(user=employee, permission_name='can_view_audit_log').exists())
+
+    def test_job_title_and_specialty_services(self):
+        role = services.job_title_create(title_name='Procurement Officer', actor=self.admin_user)
+        other_role, _ = self.create_job_permission('Purchase Reviewer', can_approve_purchase_order=True)
+        level = ApprovalLevel.objects.create(
+            workflow_type=ApprovalWorkflow.PURCHASE,
+            order_number=1,
+            job_title=other_role,
+        )
+
+        perms = services.job_title_permissions_update(
+            job_title=role,
+            title_name='Senior Procurement Officer',
+            permissions_data={
+                'can_approve_purchase_order': True,
+                'purchase_approval_order': None,
+            },
+            delegations_by_workflow={ApprovalWorkflow.PURCHASE: [level.pk]},
+            actor=self.admin_user,
+        )
+        role.refresh_from_db()
+        self.assertEqual(role.title_name, 'Senior Procurement Officer')
+        self.assertTrue(perms.can_bypass_purchase_approval)
+        self.assertTrue(ApprovalDelegation.objects.filter(source_job_title=role, approval_level=level).exists())
+
+        with self.assertRaises(ValidationError):
+            services.job_title_permissions_update(
+                job_title=other_role,
+                title_name='Purchase Reviewer',
+                permissions_data={'can_approve_purchase_order': False},
+                actor=self.admin_user,
+            )
+
+        with self.assertRaises(ValidationError):
+            services.job_title_delete(job_title=other_role, actor=self.admin_user)
+
+        services.job_title_delete(job_title=role, actor=self.admin_user)
+        self.assertFalse(JobTitle.objects.filter(pk=role.pk).exists())
+
+        spec = services.specialty_create(name='Plumbing', description='Pipes', actor=self.admin_user)
+        updated_spec = services.specialty_update(
+            specialty=spec,
+            name='Medical Gases',
+            description='O2 lines',
+            actor=self.admin_user,
+        )
+        self.assertEqual(updated_spec.name, 'Medical Gases')
+
+        eng_job, _ = self.create_job_permission('Gas Eng', is_engineer=True)
+        self.create_employee('gas_eng', job_title=eng_job, specialty=updated_spec, phone_number='755555555')
+        with self.assertRaises(ValidationError):
+            services.specialty_delete(specialty=updated_spec, actor=self.admin_user)
+
+        services.specialty_delete(specialty=self.specialty, actor=self.admin_user)
+        self.assertFalse(Specialty.objects.filter(pk=self.specialty.pk).exists())
+
+    def test_approval_hierarchy_settings_auth_and_backup_services(self):
+        role_a, _ = self.create_job_permission('Approver A')
+        role_b, _ = self.create_job_permission('Approver B')
+
+        order_1 = services.add_approval_level(workflow_type=ApprovalWorkflow.STORE_ISSUE, job_title_id=role_a.pk)
+        self.assertEqual(order_1, 1)
+        with self.assertRaises(ValidationError):
+            services.add_approval_level(workflow_type=ApprovalWorkflow.STORE_ISSUE, job_title_id=role_a.pk)
+
+        order_2 = services.add_approval_level(workflow_type=ApprovalWorkflow.STORE_ISSUE, job_title_id=role_b.pk)
+        self.assertEqual(order_2, 2)
+
+        level_1 = ApprovalLevel.objects.get(workflow_type=ApprovalWorkflow.STORE_ISSUE, order_number=1)
+        level_2 = ApprovalLevel.objects.get(workflow_type=ApprovalWorkflow.STORE_ISSUE, order_number=2)
+        services.save_approval_hierarchy_assignments(assignments={
+            f'level_{level_1.pk}_job_title': str(role_b.pk),
+            f'level_{level_2.pk}_job_title': str(role_a.pk),
+        })
+        level_1.refresh_from_db()
+        self.assertEqual(level_1.job_title, role_b)
+        role_b.permissions.refresh_from_db()
+        self.assertEqual(role_b.permissions.store_approval_order, 1)
+
+        removed = services.remove_last_approval_level(workflow_type=ApprovalWorkflow.STORE_ISSUE)
+        self.assertEqual(removed, 2)
+
+        updated_settings = services.system_settings_update(
+            system_name='HMMS Hospital',
+            organization_name='General Hospital',
+            phone='011223344',
+            email='ops@hospital.org',
+            actor=self.admin_user,
+        )
+        self.assertEqual(updated_settings.system_name, 'HMMS Hospital')
+
+        with self.assertRaises(ValidationError):
+            services.login_user(username='root_admin', password='wrong')
+
+        factory = RequestFactory()
+        request = factory.post('/accounts/login/')
+        request.session = self.client.session
+        logged_user = services.login_user(username='root_admin', password='password123', request=request)
+        self.assertEqual(logged_user, self.admin_user)
+        services.logout_user(user=logged_user, request=request)
+        self.assertTrue(AuditLog.objects.filter(action_type=AuditLog.ACTION_LOGIN).exists())
+        self.assertTrue(AuditLog.objects.filter(action_type=AuditLog.ACTION_LOGOUT).exists())
+
+        with tempfile.TemporaryDirectory() as tmpdir, override_settings(BACKUP_ROOT=tmpdir):
+            backup_path = services.backup_create(actor=self.admin_user)
+            self.assertTrue(backup_path.exists())
+            downloaded = services.backup_record_download(filename=backup_path.name, actor=self.admin_user)
+            self.assertEqual(downloaded, backup_path.resolve())
+            self.assertIsNone(services.backup_record_download(filename='missing.json', actor=self.admin_user))
+            self.assertTrue(services.backup_delete(filename=backup_path.name, actor=self.admin_user))
+            self.assertFalse(backup_path.exists())
+            with self.assertRaises(ValidationError):
+                services.backup_delete(filename=backup_path.name, actor=self.admin_user)
+
+
+class AccountsViewsTests(AccountsTestMixin, TestCase):
+    def setUp(self):
+        cache.set('licensing:system_status:valid', True, timeout=7200)
+        self.building = Building.objects.create(name='East Building')
+        self.floor = Floor.objects.create(building=self.building, name='Ground Floor')
+        self.department = Department.objects.create(floor=self.floor, name='Emergency')
+        self.specialty = Specialty.objects.create(name='Electronics', description='Medical electronics')
+
+        self.admin_user, self.admin_profile = self.create_employee(
+            'admin_view',
+            first_name='Admin',
+            last_name='User',
+            email='admin_view@example.com',
+            phone_number='711111111',
+            employee_id='ADM-100',
+            can_manage_system_setup=True,
+        )
+        self.plain_user, self.plain_profile = self.create_employee(
+            'plain_view',
+            first_name='Plain',
+            last_name='User',
+            phone_number='722222222',
+            employee_id='PLN-100',
+        )
+        self.staff_job, _ = self.create_job_permission('Staff', can_add_maintenance=True)
+
+    def tearDown(self):
+        cache.delete('licensing:system_status:valid')
+
+    def test_permissions_and_home_dashboard_redirects(self):
+        self.assertRedirects(
+            self.client.get(reverse('employees')),
+            f"{reverse('login')}?next={reverse('employees')}",
+            fetch_redirect_response=False,
+        )
+
+        self.client.force_login(self.plain_user)
+        for route in (
+            'employees',
+            'add_employee',
+            'roles',
+            'specialties',
+            'audit_logs',
+            'system_settings',
+            'backup_list',
+            'approval_hierarchy_settings',
+        ):
+            self.assertEqual(self.client.get(reverse(route)).status_code, 403, msg=route)
+
+        self.assertRedirects(self.client.get(reverse('home_redirect')), reverse('profile'), fetch_redirect_response=False)
+        self.assertRedirects(self.client.get(reverse('dashboard')), reverse('home_redirect'), fetch_redirect_response=False)
+
+        self.client.force_login(self.admin_user)
+        self.assertRedirects(
+            self.client.get(reverse('home_redirect')),
+            reverse('employees'),
+            fetch_redirect_response=False,
+        )
+        self.assertRedirects(
+            self.client.get(reverse('dashboard')),
+            reverse('maintenance_dashboard'),
+            fetch_redirect_response=False,
+        )
+
+        dashboard_user, _ = self.create_employee(
+            'dash_view',
+            phone_number='799999999',
+            employee_id='DSH-100',
+            can_view_dashboard=True,
+        )
+        self.client.force_login(dashboard_user)
+        self.assertRedirects(
+            self.client.get(reverse('home_redirect')),
+            reverse('maintenance_dashboard'),
+            fetch_redirect_response=False,
+        )
+
+    def test_global_search_json_schema_and_permissions(self):
+        self.client.force_login(self.admin_user)
+        short_resp = self.client.get(reverse('global_search'), {'q': 'a'})
+        self.assertEqual(short_resp.status_code, 200)
+        self.assertEqual(short_resp.json(), {'results': []})
+
+        resp = self.client.get(reverse('global_search'), {'q': 'PLN-100'})
+        self.assertEqual(resp.status_code, 200)
+        payload = resp.json()
+        self.assertIn('results', payload)
+        self.assertTrue(payload['results'])
+        self.assertEqual(set(payload['results'][0].keys()), {'type', 'title', 'description', 'url'})
+
+        self.client.force_login(self.plain_user)
+        plain_resp = self.client.get(reverse('global_search'), {'q': 'PLN-100'})
+        self.assertEqual(plain_resp.json(), {'results': []})
+
+    def test_employee_views_crud_permissions_and_profile(self):
+        self.client.force_login(self.admin_user)
+
+        list_resp = self.client.get(reverse('employees'), {'q': 'Plain', 'status': 'active', 'ordering': 'name'})
+        self.assertEqual(list_resp.status_code, 200)
+        self.assertEqual(list(list_resp.context['employees']), [self.plain_user])
+        self.assertTrue(list_resp.context['can_add_employees'])
+        self.assertTrue(list_resp.context['has_active_filters'])
+        self.assertEqual(list_resp.context['applied_filters_count'], 3)
+        self.assertIn('job_title_options', list_resp.context)
+        self.assertIn('department_options', list_resp.context)
+
+        create_resp = self.client.post(reverse('add_employee'), {
+            'username': 'created_emp',
+            'first_name': 'Noor',
+            'last_name': 'Saeed',
+            'email': 'noor@example.com',
+            'password': 'password123',
+            'confirm_password': 'password123',
+            'job_title': self.staff_job.pk,
+            'phone_number': '733333333',
+            'employee_id': 'CRT-300',
+        })
+        self.assertRedirects(create_resp, reverse('employees'), fetch_redirect_response=False)
+        created = User.objects.get(username='created_emp')
+
+        self.assertRedirects(
+            self.client.get(reverse('employee_detail', args=[self.admin_user.pk])),
+            reverse('profile'),
+            fetch_redirect_response=False,
+        )
+        detail_resp = self.client.get(reverse('employee_detail', args=[created.pk]))
+        self.assertEqual(detail_resp.status_code, 200)
+        self.assertEqual(detail_resp.context['employee'], created)
+        self.assertIn('stats', detail_resp.context)
+        self.assertIn('role_data', detail_resp.context)
+
+        edit_resp = self.client.post(reverse('edit_employee', args=[created.pk]), {
+            'username': 'created_emp',
+            'first_name': 'Noor Edited',
+            'last_name': 'Saeed',
+            'email': 'noor@example.com',
+            'password': '',
+            'confirm_password': '',
+            'job_title': self.staff_job.pk,
+            'phone_number': '733333334',
+            'employee_id': 'CRT-300',
+        })
+        self.assertRedirects(edit_resp, reverse('employees'), fetch_redirect_response=False)
+        created.refresh_from_db()
+        self.assertEqual(created.first_name, 'Noor Edited')
+        self.assertTrue(created.check_password('password123'))
+
+        perm_resp = self.client.post(reverse('employee_permissions', args=[created.pk]), {
+            'grant_permissions': ['can_view_employees'],
+            'deny_permissions': [],
+        })
+        self.assertRedirects(perm_resp, reverse('employee_permissions', args=[created.pk]), fetch_redirect_response=False)
+        self.assertTrue(selectors.user_has_role_permission(user=created, role_field='can_view_employees'))
+
+        toggle_resp = self.client.post(reverse('toggle_employee_active', args=[created.pk]))
+        self.assertRedirects(toggle_resp, reverse('employee_detail', args=[created.pk]), fetch_redirect_response=False)
+        created.refresh_from_db()
+        self.assertFalse(created.is_active)
+
+        self_toggle_resp = self.client.post(reverse('toggle_employee_active', args=[self.admin_user.pk]))
+        self.assertRedirects(self_toggle_resp, reverse('profile'), fetch_redirect_response=False)
+
+        delete_resp = self.client.post(reverse('delete_employee', args=[created.pk]))
+        self.assertRedirects(delete_resp, reverse('employees'), fetch_redirect_response=False)
+        self.assertFalse(User.objects.filter(pk=created.pk).exists())
+
+        profile_resp = self.client.get(reverse('profile'))
+        self.assertEqual(profile_resp.status_code, 200)
+        pwd_resp = self.client.post(reverse('change_my_password'), {
+            'old_password': 'password123',
+            'new_password': 'newpassword99',
+            'confirm_password': 'newpassword99',
+        })
+        self.assertRedirects(pwd_resp, reverse('profile'), fetch_redirect_response=False)
+        self.admin_user.refresh_from_db()
+        self.assertTrue(self.admin_user.check_password('newpassword99'))
+
+    def test_job_title_specialty_and_audit_log_views(self):
+        self.client.force_login(self.admin_user)
+
+        roles_resp = self.client.get(reverse('roles'), {'q': 'Staff'})
+        self.assertEqual(roles_resp.status_code, 200)
+        self.assertEqual(list(roles_resp.context['job_titles']), [self.staff_job])
+
+        add_role_resp = self.client.post(reverse('add_role'), {'title_name': 'Warehouse Lead'})
+        created_role = JobTitle.objects.get(title_name='Warehouse Lead')
+        self.assertRedirects(
+            add_role_resp,
+            reverse('job_title_permissions', args=[created_role.pk]),
+            fetch_redirect_response=False,
+        )
+
+        role_detail_resp = self.client.get(reverse('job_title_detail', args=[created_role.pk]))
+        self.assertEqual(role_detail_resp.status_code, 200)
+        self.assertIn('approval_summary', role_detail_resp.context)
+
+        edit_perm_resp = self.client.post(reverse('job_title_permissions', args=[created_role.pk]), {
+            'job_title_name': 'Warehouse Supervisor',
+            'can_issue_from_store': 'on',
+        })
+        self.assertRedirects(edit_perm_resp, reverse('roles'), fetch_redirect_response=False)
+        created_role.refresh_from_db()
+        self.assertEqual(created_role.title_name, 'Warehouse Supervisor')
+        self.assertTrue(created_role.permissions.can_issue_from_store)
+
+        del_role_resp = self.client.post(reverse('delete_role', args=[created_role.pk]))
+        self.assertRedirects(del_role_resp, reverse('roles'), fetch_redirect_response=False)
+        self.assertFalse(JobTitle.objects.filter(pk=created_role.pk).exists())
+
+        add_spec_resp = self.client.post(reverse('add_specialty'), {'name': 'Optics', 'description': 'Scopes'})
+        self.assertRedirects(add_spec_resp, reverse('specialties'), fetch_redirect_response=False)
+        spec = Specialty.objects.get(name='Optics')
+
+        edit_spec_resp = self.client.post(reverse('edit_specialty', args=[spec.pk]), {'name': 'Optics Pro', 'description': 'Updated'})
+        self.assertRedirects(edit_spec_resp, reverse('specialties'), fetch_redirect_response=False)
+        spec.refresh_from_db()
+        self.assertEqual(spec.name, 'Optics Pro')
+
+        spec_list_resp = self.client.get(reverse('specialties'), {'q': 'Optics Pro'})
+        self.assertEqual(spec_list_resp.status_code, 200)
+        self.assertEqual(list(spec_list_resp.context['specialties']), [spec])
+
+        del_spec_resp = self.client.post(reverse('delete_specialty', args=[spec.pk]))
+        self.assertRedirects(del_spec_resp, reverse('specialties'), fetch_redirect_response=False)
+        self.assertFalse(Specialty.objects.filter(pk=spec.pk).exists())
+
+        log = AuditLog.objects.order_by('-created_at').first()
+        audit_list_resp = self.client.get(reverse('audit_logs'))
+        self.assertEqual(audit_list_resp.status_code, 200)
+        self.assertIn('model_names', audit_list_resp.context)
+        audit_detail_resp = self.client.get(reverse('audit_log_detail', args=[log.pk]))
+        self.assertEqual(audit_detail_resp.status_code, 200)
+        self.assertEqual(audit_detail_resp.context['audit_log'], log)
+
+    def test_system_settings_backup_and_auth_views(self):
+        self.client.force_login(self.admin_user)
+
+        settings_resp = self.client.get(reverse('system_settings'))
+        self.assertEqual(settings_resp.status_code, 200)
+        self.assertIn('settings_obj', settings_resp.context)
+
+        customize_resp = self.client.post(reverse('system_settings_customize'), {
+            'system_name': 'Refactored HMMS',
+            'organization_name': 'City Hospital',
+            'phone': '0123456',
+            'email': 'info@cityhospital.org',
+            'address': 'Main St',
+            'footer_text': 'Footer',
+            'maintenance_policy_notes': 'Notes',
+        })
+        self.assertRedirects(customize_resp, reverse('system_settings'), fetch_redirect_response=False)
+        self.assertEqual(SystemSettings.get_solo().system_name, 'Refactored HMMS')
+
+        with tempfile.TemporaryDirectory() as tmpdir, override_settings(BACKUP_ROOT=tmpdir):
+            list_resp = self.client.get(reverse('backup_list'))
+            self.assertEqual(list_resp.status_code, 200)
+
+            create_resp = self.client.post(reverse('create_backup'))
+            self.assertRedirects(create_resp, reverse('backup_list'), fetch_redirect_response=False)
+            backups = selectors.get_backups_list()
+            self.assertEqual(len(backups), 1)
+            filename = backups[0].filename
+
+            dl_resp = self.client.get(reverse('download_backup', args=[filename]))
+            self.assertEqual(dl_resp.status_code, 200)
+            dl_resp.close()
+
+            self.assertEqual(self.client.get(reverse('download_backup', args=['nonexistent.json'])).status_code, 404)
+
+            del_resp = self.client.post(reverse('delete_backup', args=[filename]))
+            self.assertRedirects(del_resp, reverse('backup_list'), fetch_redirect_response=False)
+            self.assertEqual(selectors.get_backups_list(), [])
+
+        logout_resp = self.client.post(reverse('logout'))
+        self.assertRedirects(logout_resp, reverse('login'), fetch_redirect_response=False)
+
+        bad_login = self.client.post(reverse('login'), {'username': 'plain_view', 'password': 'wrong'})
+        self.assertEqual(bad_login.status_code, 200)
+
+        good_login = self.client.post(reverse('login'), {
+            'username': 'plain_view',
+            'password': 'password123',
+            'next': reverse('profile'),
+        })
+        self.assertRedirects(good_login, reverse('profile'), fetch_redirect_response=False)
