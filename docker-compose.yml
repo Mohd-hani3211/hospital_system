@@ -15,7 +15,8 @@ services:
 
   # initialize system
   init-db:
-    image: servicing-web:latest
+    image: init-db:v1.0
+    container_name: init_db:v1.0
     env_file:
       - .env
     depends_on:
@@ -38,9 +39,10 @@ services:
   # 2. تطبيق Django مع Gunicorn والكود المشفر
   web:
     build: .
+    image: servicing-web:v1.0
     user: root
     container_name: django_web
-    # restart: always
+    restart: always
     command: gunicorn -w 30 --bind 0.0.0.0:8000 Servicing.wsgi:application
     env_file:
       - .env
@@ -60,8 +62,10 @@ services:
     restart: always
     ports:
       - "80:80"
+      - "443:443"
     volumes:
       - ./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./nginx/ssl:/etc/nginx/ssl:ro
       - static_volume:/app/staticfiles
       - media_volume:/app/media
     depends_on:

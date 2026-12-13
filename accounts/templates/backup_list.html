@@ -9,7 +9,7 @@
           <div class="card-header card-header-primary d-flex justify-content-between align-items-center">
             <div>
               <h4 class="card-title mb-0">النسخ الاحتياطي</h4>
-              <p class="card-category mb-0">إنشاء وتحميل وحذف نسخ قاعدة البيانات الاحتياطية</p>
+              <p class="card-category mb-0">إنشاء وتحميل واستعادة وحذف نسخ قاعدة البيانات الاحتياطية المشفرة</p>
             </div>
             <form method="post" action="{% url 'create_backup' %}">
               {% csrf_token %}
@@ -19,9 +19,9 @@
               </button>
             </form>
           </div>
-          <div class="card-body" >
-            <div class="alert alert-info text-right " dir="rtl" style="font-weight: bold;">
-              تحفظ النسخ داخل مجلد آمن خارج static، ولا يمكن تحميلها إلا من هذه الصفحة للمستخدم المصرح له.
+          <div class="card-body">
+            <div class="alert alert-info text-right" dir="rtl" style="font-weight: bold;">
+              تحفظ النسخ المشفرة (AES-256-GCM) داخل مجلد آمن خارج static، ولا يمكن تحميلها أو استعادتها إلا من هذه الصفحة للمستخدم المصرح له.
             </div>
 
             <div class="table-responsive">
@@ -40,6 +40,12 @@
                       <td>
                         <i class="material-icons align-middle text-muted">description</i>
                         {{ backup.filename }}
+                        {% if backup.is_encrypted %}
+                          <span class="badge badge-success mr-1">
+                            <i class="material-icons align-middle" style="font-size: 14px;">lock</i>
+                            مشفرة
+                          </span>
+                        {% endif %}
                       </td>
                       <td>{{ backup.created_at|date:"Y-m-d H:i" }}</td>
                       <td>{{ backup.size_display }}</td>
@@ -48,6 +54,15 @@
                           <i class="material-icons">file_download</i>
                           تحميل
                         </a>
+                        {% if can_restore_backups and backup.is_encrypted %}
+                          <form method="post" action="{% url 'restore_backup' backup.filename %}" class="d-inline">
+                            {% csrf_token %}
+                            <button type="submit" class="btn btn-sm btn-warning" onclick="return confirmRestoreBackup(this, '{{ backup.filename|escapejs }}');">
+                              <i class="material-icons">restore</i>
+                              استعادة
+                            </button>
+                          </form>
+                        {% endif %}
                         <form method="post" action="{% url 'delete_backup' backup.filename %}" class="d-inline">
                           {% csrf_token %}
                           <button type="submit" class="btn btn-sm btn-danger" onclick="return confirm('هل أنت متأكد من حذف هذه النسخة الاحتياطية؟');">
@@ -71,4 +86,28 @@
     </div>
   </div>
 </div>
+
+<script>
+function confirmRestoreBackup(buttonEl, filename) {
+  var form = buttonEl && buttonEl.form ? buttonEl.form : null;
+  var warningText = "تحذير: ستؤدي استعادة النسخة (" + filename + ") إلى استبدال جميع البيانات الحالية في قاعدة البيانات بعد أخذ نسخة أمان احتياطية. هل تريد المتابعة؟";
+  if (typeof Swal === "undefined") {
+    return window.confirm(warningText);
+  }
+  Swal.fire({
+    title: "تأكيد استعادة النسخة الاحتياطية",
+    text: warningText,
+    icon: "warning",
+    showCancelButton: true,
+    confirmButtonText: "نعم، استعادة الآن",
+    cancelButtonText: "إلغاء",
+    confirmButtonColor: "#f59e0b"
+  }).then(function(result) {
+    if (result.isConfirmed && form) {
+      form.submit();
+    }
+  });
+  return false;
+}
+</script>
 {% endblock %}

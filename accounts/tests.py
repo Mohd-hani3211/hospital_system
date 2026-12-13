@@ -768,9 +768,12 @@ class AccountsServicesTests(AccountsTestMixin, TestCase):
         self.assertTrue(AuditLog.objects.filter(action_type=AuditLog.ACTION_LOGIN).exists())
         self.assertTrue(AuditLog.objects.filter(action_type=AuditLog.ACTION_LOGOUT).exists())
 
-        with tempfile.TemporaryDirectory() as tmpdir, override_settings(BACKUP_ROOT=tmpdir):
+        import base64, os
+        test_key = base64.urlsafe_b64encode(os.urandom(32)).decode('ascii')
+        with tempfile.TemporaryDirectory() as tmpdir, override_settings(BACKUP_ROOT=tmpdir, BACKUP_ENCRYPTION_KEY=test_key):
             backup_path = services.backup_create(actor=self.admin_user)
             self.assertTrue(backup_path.exists())
+            self.assertTrue(backup_path.name.endswith('.json.enc'))
             downloaded = services.backup_record_download(filename=backup_path.name, actor=self.admin_user)
             self.assertEqual(downloaded, backup_path.resolve())
             self.assertIsNone(services.backup_record_download(filename='missing.json', actor=self.admin_user))
@@ -1033,7 +1036,9 @@ class AccountsViewsTests(AccountsTestMixin, TestCase):
         self.assertRedirects(customize_resp, reverse('system_settings'), fetch_redirect_response=False)
         self.assertEqual(SystemSettings.get_solo().system_name, 'Refactored HMMS')
 
-        with tempfile.TemporaryDirectory() as tmpdir, override_settings(BACKUP_ROOT=tmpdir):
+        import base64, os
+        test_key = base64.urlsafe_b64encode(os.urandom(32)).decode('ascii')
+        with tempfile.TemporaryDirectory() as tmpdir, override_settings(BACKUP_ROOT=tmpdir, BACKUP_ENCRYPTION_KEY=test_key):
             list_resp = self.client.get(reverse('backup_list'))
             self.assertEqual(list_resp.status_code, 200)
 
@@ -1065,3 +1070,194 @@ class AccountsViewsTests(AccountsTestMixin, TestCase):
             'next': reverse('profile'),
         })
         self.assertRedirects(good_login, reverse('profile'), fetch_redirect_response=False)
+
+
+class EncryptedBackupAndRestoreTests(AccountsTestMixin, TestCase):
+    def setUp(self):
+        import base64
+        import os
+
+        cache.set('licensing:system_status:valid', True, timeout=7200)
+        self.backup_key = base64.urlsafe_b64encode(os.urandom(32)).decode('ascii')
+        self.wrong_key = base64.urlsafe_b64encode(os.urandom(32)).decode('ascii')
+        self.admin_user, _ = self.create_employee('backup_admin', employee_id='ADM-BK-1', can_manage_system_setup=True)
+        self.backup_operator, _ = self.create_employee('backup_op', employee_id='BK-OP-1', can_manage_backups=True)
+        self.plain_user, _ = self.create_employee('backup_plain', employee_id='BK-PL-1')
+        self.specialty_before = Specialty.objects.create(name='BeforeBackupSpecialty', description='Keep')
+
+    def tearDown(self):
+        cache.delete('licensing:system_status:valid')
+
+    def test_backup_creation_requires_valid_key_and_encrypts_file(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with override_settings(BACKUP_ROOT=tmpdir, BACKUP_ENCRYPTION_KEY=''):
+                with self.assertRaises(ValidationError):
+                    services.backup_create(actor=self.admin_user)
+                self.assertEqual(list(Path(tmpdir).iterdir()), [])
+
+            with override_settings(BACKUP_ROOT=tmpdir, BACKUP_ENCRYPTION_KEY='too-short'):
+                with self.assertRaises(ValidationError):
+                    services.backup_create(actor=self.admin_user)
+
+            with override_settings(BACKUP_ROOT=tmpdir, BACKUP_ENCRYPTION_KEY=self.backup_key):
+                backup_path = services.backup_create(actor=self.backup_operator)
+                raw = backup_path.read_bytes()
+                self.assertTrue(backup_path.name.endswith('.json.enc'))
+                self.assertTrue(raw.startswith(b'HMMSBK01'))
+                self.assertNotIn(b'BeforeBackupSpecialty', raw)
+                self.assertNotIn(b'"model":', raw)
+
+                from accounts.backup_service import decrypt_backup_bytes
+                decrypted = decrypt_backup_bytes(encrypted_bytes=raw)
+                self.assertIn(b'BeforeBackupSpecialty', decrypted)
+
+    def test_unauthorized_users_blocked_from_backup_and_restore(self):
+        with tempfile.TemporaryDirectory() as tmpdir, override_settings(
+            BACKUP_ROOT=tmpdir,
+            BACKUP_ENCRYPTION_KEY=self.backup_key,
+        ):
+            backup_path = services.backup_create(actor=self.admin_user)
+
+            with self.assertRaises(PermissionDenied):
+                services.backup_create(actor=self.plain_user)
+            with self.assertRaises(PermissionDenied):
+                services.backup_restore(filename=backup_path.name, actor=self.plain_user)
+            with self.assertRaises(PermissionDenied):
+                services.backup_restore(filename=backup_path.name, actor=None)
+
+            self.client.force_login(self.plain_user)
+            self.assertEqual(self.client.get(reverse('backup_list')).status_code, 403)
+            self.assertEqual(self.client.post(reverse('create_backup')).status_code, 403)
+            self.assertEqual(self.client.post(reverse('restore_backup', args=[backup_path.name])).status_code, 403)
+
+            # GET on restore_backup is disallowed (POST-only)
+            self.client.force_login(self.admin_user)
+            self.assertEqual(self.client.get(reverse('restore_backup', args=[backup_path.name])).status_code, 405)
+
+    def test_tampered_wrong_key_invalid_payload_and_traversal_rejected_safely(self):
+        from accounts.backup_service import encrypt_backup_bytes
+
+        with tempfile.TemporaryDirectory() as tmpdir, override_settings(
+            BACKUP_ROOT=tmpdir,
+            BACKUP_ENCRYPTION_KEY=self.backup_key,
+        ):
+            backup_path = services.backup_create(actor=self.admin_user)
+            Specialty.objects.create(name='LiveMarker', description='MustStay')
+
+            # 1. Path traversal attempt
+            with self.assertRaises(ValidationError):
+                services.backup_restore(filename='../evil.json.enc', actor=self.admin_user)
+
+            # 2. Tampered ciphertext (flip last byte in AEAD tag)
+            tampered_path = Path(tmpdir) / 'backup_2026_12_14_010000.json.enc'
+            raw = bytearray(backup_path.read_bytes())
+            raw[-1] ^= 0xFF
+            tampered_path.write_bytes(bytes(raw))
+            with self.assertRaises(ValidationError):
+                services.backup_restore(filename=tampered_path.name, actor=self.admin_user)
+
+            # 3. Wrong decryption key
+            with override_settings(BACKUP_ENCRYPTION_KEY=self.wrong_key):
+                with self.assertRaises(ValidationError):
+                    services.backup_restore(filename=backup_path.name, actor=self.admin_user)
+
+            # 4. Unencrypted plaintext file rejected
+            plain_path = Path(tmpdir) / 'backup_2026_12_14_010001.json'
+            plain_path.write_text('[{"model": "auth.user", "pk": 1, "fields": {}}]', encoding='utf-8')
+            with self.assertRaises(ValidationError):
+                services.backup_restore(filename=plain_path.name, actor=self.admin_user)
+
+            # 5. Encrypted empty/missing-models JSON rejected during staging validation
+            bad_json_path = Path(tmpdir) / 'backup_2026_12_14_010002.json.enc'
+            bad_json_path.write_bytes(encrypt_backup_bytes(plaintext=b'[]'))
+            with self.assertRaises(ValidationError):
+                services.backup_restore(filename=bad_json_path.name, actor=self.admin_user)
+
+            # 6. Encrypted corrupt SQLite header rejected during staging validation
+            bad_sqlite_path = Path(tmpdir) / 'backup_2026_12_14_010003.enc'
+            bad_sqlite_path.write_bytes(encrypt_backup_bytes(plaintext=b'SQLite format 3\x00corrupt'))
+            with self.assertRaises(ValidationError):
+                services.backup_restore(filename=bad_sqlite_path.name, actor=self.admin_user)
+
+            # Live DB untouched and failures logged
+            self.assertTrue(Specialty.objects.filter(name='LiveMarker').exists())
+            self.assertGreaterEqual(
+                AuditLog.objects.filter(
+                    action_type=AuditLog.ACTION_STATUS_CHANGE,
+                    new_data__operation='backup_restore',
+                    new_data__status='failed',
+                ).count(),
+                5,
+            )
+
+    def test_mid_restore_failure_rolls_back_cleanly(self):
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as tmpdir, override_settings(
+            BACKUP_ROOT=tmpdir,
+            BACKUP_ENCRYPTION_KEY=self.backup_key,
+        ):
+            backup_path = services.backup_create(actor=self.admin_user)
+            Specialty.objects.create(name='RollbackSentinel', description='MustSurvive')
+
+            real_call_command = __import__('django.core.management', fromlist=['call_command']).call_command
+
+            def fail_on_loaddata(name, *args, **kwargs):
+                if name == 'loaddata':
+                    raise RuntimeError('Simulated loaddata crash')
+                return real_call_command(name, *args, **kwargs)
+
+            with patch('accounts.backup_service.call_command', side_effect=fail_on_loaddata):
+                with self.assertRaises(ValidationError):
+                    services.backup_restore(filename=backup_path.name, actor=self.admin_user)
+
+            self.assertTrue(Specialty.objects.filter(name='RollbackSentinel').exists())
+            self.assertTrue(
+                AuditLog.objects.filter(
+                    action_type=AuditLog.ACTION_STATUS_CHANGE,
+                    new_data__operation='backup_restore',
+                    new_data__status='failed',
+                ).exists()
+            )
+
+    def test_valid_encrypted_backup_restore_end_to_end_via_view(self):
+        with tempfile.TemporaryDirectory() as tmpdir, override_settings(
+            BACKUP_ROOT=tmpdir,
+            BACKUP_ENCRYPTION_KEY=self.backup_key,
+        ):
+            self.client.force_login(self.backup_operator)
+            create_resp = self.client.post(reverse('create_backup'))
+            self.assertRedirects(create_resp, reverse('backup_list'), fetch_redirect_response=False)
+
+            backups = selectors.get_backups_list()
+            self.assertEqual(len(backups), 1)
+            backup_filename = backups[0].filename
+            self.assertTrue(backups[0].is_encrypted)
+
+            list_resp = self.client.get(reverse('backup_list'))
+            self.assertEqual(list_resp.status_code, 200)
+            self.assertTrue(list_resp.context['can_restore_backups'])
+            self.assertContains(list_resp, reverse('restore_backup', args=[backup_filename]))
+
+            # Mutate DB after backup
+            Specialty.objects.create(name='AfterBackupOnly', description='ShouldBeRemoved')
+            self.assertTrue(Specialty.objects.filter(name='AfterBackupOnly').exists())
+
+            # Restore via POST view
+            restore_resp = self.client.post(reverse('restore_backup', args=[backup_filename]), follow=True)
+            self.assertEqual(restore_resp.status_code, 200)
+            self.assertContains(restore_resp, 'تمت استعادة النسخة الاحتياطية بنجاح.')
+
+            # Pre-restore safety snapshot created + DB state restored
+            self.assertEqual(len(selectors.get_backups_list()), 2)
+            self.assertTrue(Specialty.objects.filter(name='BeforeBackupSpecialty').exists())
+            self.assertFalse(Specialty.objects.filter(name='AfterBackupOnly').exists())
+
+            success_log = AuditLog.objects.filter(
+                action_type=AuditLog.ACTION_STATUS_CHANGE,
+                new_data__operation='backup_restore',
+                new_data__status='success',
+            ).first()
+            self.assertIsNotNone(success_log)
+            self.assertEqual(success_log.new_data['filename'], backup_filename)
+            self.assertTrue(success_log.new_data.get('safety_backup', '').endswith('.json.enc'))

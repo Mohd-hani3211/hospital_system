@@ -228,7 +228,11 @@ def activate_license_from_payload(
         raise ValueError('ملف الترخيص غير مطابق لهذا السيرفر.')
 
     start_date = datetime.fromisoformat(verified_payload['start_date'])
+    if start_date.tzinfo is None:
+        start_date = start_date.replace(tzinfo=dt_timezone.utc)
     end_date = datetime.fromisoformat(verified_payload['end_date']) if verified_payload.get('end_date') else None
+    if end_date is not None and end_date.tzinfo is None:
+        end_date = end_date.replace(tzinfo=dt_timezone.utc)
 
     if start_date and end_date and end_date < start_date:
         raise ValueError('تاريخ انتهاء الترخيص غير صالح.')

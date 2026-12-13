@@ -23,7 +23,7 @@ from .forms import (
     UserPermissionOverrideForm,
 )
 from .models import AuditLog, JobTitle, Specialty
-from .permissions import require_role_permission, require_system_setup_permission
+from .permissions import require_backup_permission, require_role_permission, require_system_setup_permission
 
 
 YES_NO_FILTER_LABELS = {
@@ -256,10 +256,11 @@ class AuditLogDetailView(AuditLogRequiredMixin, DetailView):
 
 @login_required(login_url='login')
 def backup_list(request):
-    require_role_permission(request, 'can_manage_backups')
+    require_backup_permission(request)
     return render(request, 'backup_list.html', {
         'title': 'النسخ الاحتياطي',
         'backups': selectors.get_backups_list(),
+        'can_restore_backups': selectors.user_can_manage_backups(user=request.user),
         **account_navigation_context(
             'النسخ الاحتياطي',
             section_label='الإدارة',
@@ -273,19 +274,19 @@ def backup_list(request):
 @login_required(login_url='login')
 @require_POST
 def create_backup(request):
-    require_role_permission(request, 'can_manage_backups')
+    require_backup_permission(request)
     try:
         services.backup_create(actor=request.user, request=request)
     except ValidationError as error:
         messages.error(request, validation_error_text(error))
     else:
-        messages.success(request, "تم إنشاء النسخة الاحتياطية بنجاح.")
+        messages.success(request, "تم إنشاء النسخة الاحتياطية المشفرة بنجاح.")
     return redirect('backup_list')
 
 
 @login_required(login_url='login')
 def download_backup(request, filename):
-    require_role_permission(request, 'can_manage_backups')
+    require_backup_permission(request)
     backup_path = services.backup_record_download(
         filename=filename,
         actor=request.user,
@@ -293,18 +294,32 @@ def download_backup(request, filename):
     )
     if backup_path is None:
         raise Http404("النسخة الاحتياطية غير موجودة.")
+    content_type = 'application/octet-stream' if backup_path.name.endswith('.enc') else 'application/json'
     return FileResponse(
         backup_path.open('rb'),
         as_attachment=True,
         filename=backup_path.name,
-        content_type='application/json',
+        content_type=content_type,
     )
 
 
 @login_required(login_url='login')
 @require_POST
+def restore_backup(request, filename):
+    require_backup_permission(request)
+    try:
+        services.backup_restore(filename=filename, actor=request.user, request=request)
+    except ValidationError as error:
+        messages.error(request, validation_error_text(error))
+    else:
+        messages.success(request, "تمت استعادة النسخة الاحتياطية بنجاح.")
+    return redirect('backup_list')
+
+
+@login_required(login_url='login')
+@require_POST
 def delete_backup(request, filename):
-    require_role_permission(request, 'can_manage_backups')
+    require_backup_permission(request)
     try:
         services.backup_delete(filename=filename, actor=request.user, request=request)
     except ValidationError as error:

@@ -32,6 +32,7 @@ urlpatterns = [
     path('system/backups/', views.backup_list, name='backup_list'),
     path('system/backups/create/', views.create_backup, name='create_backup'),
     path('system/backups/download/<str:filename>/', views.download_backup, name='download_backup'),
+    path('system/backups/restore/<str:filename>/', views.restore_backup, name='restore_backup'),
     path('system/backups/delete/<str:filename>/', views.delete_backup, name='delete_backup'),
     path('system/settings/', views.system_settings_view, name='system_settings'),
     path('system/settings/customize/', views.system_settings_customize_view, name='system_settings_customize'),

@@ -13,3 +13,4 @@ __pycache__/
 .venv/
 developer_generator.py
 servicing_licenses.db
+nginx/ssl/

@@ -1,4 +1,5 @@
 import json
+import logging
 
 from cryptography.exceptions import InvalidSignature
 from django.conf import settings
@@ -11,6 +12,8 @@ from accounts.permissions import require_system_setup_permission
 from licensing import selectors, services
 from licensing.models import LicenseRequest
 from licensing.system_init import SecurityLicenseException
+
+logger = logging.getLogger(__name__)
 
 
 def _verify_uploaded_license(payload):
@@ -79,7 +82,7 @@ def license_activation_view(request):
     require_system_setup_permission(request)
     if request.method == 'POST' and request.FILES.get('license_file'):
         uploaded = request.FILES['license_file']
-        content = uploaded.read().decode('utf-8', errors='ignore')
+        content = uploaded.read().decode('utf-8-sig', errors='ignore').strip()
 
         try:
             payload = json.loads(content)
@@ -95,7 +98,13 @@ def license_activation_view(request):
                 'record': record,
                 'active_license': active_license,
             })
-        except (json.JSONDecodeError, ValueError, TypeError, InvalidSignature, SecurityLicenseException):
+        except (json.JSONDecodeError, ValueError, TypeError, InvalidSignature, SecurityLicenseException) as exc:
+            logger.warning(
+                'License activation rejected (%s) for user=%s: %s',
+                type(exc).__name__,
+                getattr(request.user, 'username', 'anonymous'),
+                exc,
+            )
             messages.error(request, 'ملف الترخيص غير صالح أو تم التلاعب بمحتواه أو تم تغيير الوقت النظام.')
             return render(request, 'licensing/activate.html', {
                 'page_title': 'تفعيل الترخيص',

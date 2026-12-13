@@ -165,6 +165,19 @@ def require_system_setup_permission(request):
         raise PermissionDenied("ليس لديك صلاحية إدارة تهيئة النظام.")
 
 
+def user_can_manage_backups(user):
+    if not user or not user.is_authenticated:
+        return False
+    if user_has_role_permission(user, 'can_manage_backups'):
+        return True
+    return bool(user.is_superuser and not user_permission_is_denied(user, 'can_manage_backups'))
+
+
+def require_backup_permission(request, message=None):
+    if not user_can_manage_backups(request.user):
+        raise PermissionDenied(message or "ليس لديك صلاحية إدارة النسخ الاحتياطية.")
+
+
 def require_role_permission(request, role_field, message=None, auth_permission=None):
     if not user_has_role_permission(request.user, role_field, auth_permission=auth_permission):
         raise PermissionDenied(message or "ليس لديك صلاحية الوصول إلى هذه الصفحة.")

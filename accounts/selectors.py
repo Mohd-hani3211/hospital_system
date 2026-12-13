@@ -46,6 +46,7 @@ from .permissions import (
     get_system_setup_permissions as _perm_get_system_setup_permissions,
     get_user_permission_override_sets as _perm_get_user_permission_override_sets,
     get_user_role_permissions as _perm_get_user_role_permissions,
+    user_can_manage_backups as _perm_user_can_manage_backups,
     user_can_manage_system_setup as _perm_user_can_manage_system_setup,
     user_has_any_role_permission as _perm_user_has_any_role_permission,
     user_has_role_permission as _perm_user_has_role_permission,
@@ -1481,6 +1482,11 @@ def global_search_results(
 def get_system_settings() -> SystemSettings:
     """Return the singleton SystemSettings record (or unsaved default instance)."""
     return SystemSettings.get_solo()
+
+
+def user_can_manage_backups(*, user: AbstractBaseUser | AnonymousUser) -> bool:
+    """Return whether user is authorized to manage and restore database backups."""
+    return _perm_user_can_manage_backups(user)
 
 
 def get_backups_list() -> list[BackupFile]:

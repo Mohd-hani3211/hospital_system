@@ -102,7 +102,7 @@ if DATABASE_URL:
         "default": dj_database_url.config(
             default=DATABASE_URL,
             conn_max_age=600,
-            ssl_require=IS_PRODUCTION,
+            ssl_require=False,
         )
     }
 else:
@@ -160,18 +160,24 @@ STATIC_ROOT = os.path.join(BASE_DIR, 'staticfiles')
 MEDIA_ROOT = BASE_DIR / 'media'
 
 BACKUP_ROOT = BASE_DIR / 'backups'
+# 32-byte (256-bit) base64 or 64-char hex key for AES-256-GCM encrypted backups
+BACKUP_ENCRYPTION_KEY = os.environ.get('BACKUP_ENCRYPTION_KEY', '').strip()
 SYSTEM_VERSION = os.environ.get('SYSTEM_VERSION', '1.0')
 
-DEVELOPER_PUBLIC_KEY = os.environ.get('DEVELOPER_PUBLIC_KEY', '')
-DEVELOPER_PRIVATE_KEY = os.environ.get('DEVELOPER_PRIVATE_KEY', '')
+DEVELOPER_PUBLIC_KEY = os.environ.get('DEVELOPER_PUBLIC_KEY', '').replace('\\n', '\n')
+DEVELOPER_PRIVATE_KEY = os.environ.get('DEVELOPER_PRIVATE_KEY', '').replace('\\n', '\n')
 DEVELOPER_SUPPORT_PHONE = os.environ.get('DEVELOPER_SUPPORT_PHONE', '+966500000000')
 DEVELOPER_SUPPORT_EMAIL = os.environ.get('DEVELOPER_SUPPORT_EMAIL', 'support@example.com')
 DEVELOPER_SUPPORT_WHATSAPP = os.environ.get('DEVELOPER_SUPPORT_WHATSAPP', 'https://wa.me/966500000000')
 
 if not DEVELOPER_PUBLIC_KEY:
-    default_vendor_key = BASE_DIR / '.secure' / 'developer' / 'developer_public_key.pem'
-    if default_vendor_key.exists():
-        DEVELOPER_PUBLIC_KEY = default_vendor_key.read_text(encoding='utf-8')
+    for default_vendor_key in (
+        BASE_DIR / '.secure' / 'developer' / 'developer_public_key.pem',
+        BASE_DIR / 'developer_public_key' / 'developer_public_key.pem',
+    ):
+        if default_vendor_key.exists():
+            DEVELOPER_PUBLIC_KEY = default_vendor_key.read_text(encoding='utf-8')
+            break
 
 if not DEVELOPER_PRIVATE_KEY:
     default_private_key = BASE_DIR / '.secure' / 'developer' / 'developer_private_key.pem'
@@ -186,8 +192,23 @@ DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 LOGIN_URL = 'login'
 LOGIN_REDIRECT_URL = 'home_redirect'
 
-CSRF_COOKIE_SECURE = IS_PRODUCTION
-SESSION_COOKIE_SECURE = IS_PRODUCTION
+SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+CSRF_TRUSTED_ORIGINS = [
+    origin.strip()
+    for origin in os.environ.get(
+        'DJANGO_CSRF_TRUSTED_ORIGINS',
+        'https://192.168.1.102,https://localhost',
+    ).split(',')
+    if origin.strip()
+]
+CSRF_COOKIE_SECURE = os.environ.get(
+    'DJANGO_CSRF_COOKIE_SECURE',
+    'true' if IS_PRODUCTION else 'false',
+).lower() == 'true'
+SESSION_COOKIE_SECURE = os.environ.get(
+    'DJANGO_SESSION_COOKIE_SECURE',
+    'true' if IS_PRODUCTION else 'false',
+).lower() == 'true'
 SECURE_SSL_REDIRECT = os.environ.get('DJANGO_SECURE_SSL_REDIRECT', 'true' if IS_PRODUCTION else 'false').lower() == 'true'
 SECURE_HSTS_SECONDS = int(os.environ.get('DJANGO_SECURE_HSTS_SECONDS', '0'))
 SECURE_HSTS_INCLUDE_SUBDOMAINS = os.environ.get('DJANGO_SECURE_HSTS_INCLUDE_SUBDOMAINS', 'false').lower() == 'true'

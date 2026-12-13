@@ -4,7 +4,8 @@ from typing import Any
 
 from django.contrib.auth import authenticate, login, logout, update_session_auth_hash
 from django.contrib.auth.models import AbstractBaseUser, User
-from django.core.exceptions import ValidationError
+from django.core.cache import cache
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import models, transaction
 from django.http import HttpRequest
 from django.utils import timezone
@@ -27,13 +28,16 @@ from .audit_log_service import (
 )
 from .backup_service import (
     BackupFile,
+    apply_staged_backup,
     create_database_backup,
+    decrypt_backup_bytes,
     delete_backup_file,
     format_size,
     get_backup_path,
     get_backup_root,
     is_valid_backup_filename,
     list_backups,
+    validate_and_stage_backup_payload,
 )
 from .forms import APPROVAL_FORM_WORKFLOWS
 from .models import (
@@ -52,6 +56,7 @@ from .permissions import (
     SYSTEM_SETUP_PERMISSION,
     ensure_at_least_one_system_admin_exists,
     get_user_role_permissions,
+    user_can_manage_backups,
     user_can_manage_system_setup,
 )
 
@@ -1007,19 +1012,58 @@ def logout_user(
         logout(request)
 
 
+def _require_backup_actor(actor: AbstractBaseUser | None) -> AbstractBaseUser:
+    if actor is None or not user_can_manage_backups(actor):
+        raise PermissionDenied("ليس لديك صلاحية إدارة أو استعادة النسخ الاحتياطية.")
+    return actor
+
+
+def _log_backup_restore_attempt(
+    *,
+    actor: AbstractBaseUser | None,
+    filename: str,
+    status: str,
+    description: str,
+    safety_backup: str | None = None,
+    error: str | None = None,
+    request: HttpRequest | None = None,
+) -> None:
+    log_user = None
+    if actor is not None and getattr(actor, 'pk', None):
+        log_user = User.objects.filter(pk=actor.pk).first()
+    payload: dict[str, Any] = {
+        'operation': 'backup_restore',
+        'status': status,
+        'filename': filename,
+    }
+    if safety_backup:
+        payload['safety_backup'] = safety_backup
+    if error:
+        payload['error'] = error
+    record_audit_log(
+        user=log_user,
+        action_type=AuditLog.ACTION_STATUS_CHANGE,
+        instance=None,
+        new_data=payload,
+        description=description,
+        request=request,
+    )
+
+
 def backup_create(
     *,
     actor: AbstractBaseUser | None = None,
     request: HttpRequest | None = None,
 ) -> Path:
-    """Create a database backup file and record an AuditLog entry."""
+    """Create an encrypted database backup file and record an AuditLog entry."""
+    _require_backup_actor(actor)
     backup_path = create_database_backup()
     record_audit_log(
         user=actor,
         action_type=AuditLog.ACTION_BACKUP_CREATE,
         instance=None,
-        new_data={'filename': backup_path.name, 'size_bytes': backup_path.stat().st_size},
-        description=f"تم إنشاء نسخة احتياطية: {backup_path.name}",
+        new_data={'filename': backup_path.name, 'size_bytes': backup_path.stat().st_size, 'encrypted': True},
+        description=f"تم إنشاء نسخة احتياطية مشفرة: {backup_path.name}",
         request=request,
     )
     return backup_path
@@ -1032,6 +1076,7 @@ def backup_record_download(
     request: HttpRequest | None = None,
 ) -> Path | None:
     """Resolve an existing backup path and record a download AuditLog entry if found."""
+    _require_backup_actor(actor)
     backup_path = get_backup_path(filename)
     if backup_path is None:
         return None
@@ -1053,6 +1098,7 @@ def backup_delete(
     request: HttpRequest | None = None,
 ) -> bool:
     """Validate, delete a database backup file, and record an AuditLog entry."""
+    _require_backup_actor(actor)
     backup_path = get_backup_path(filename)
     if backup_path is None:
         raise ValidationError("النسخة الاحتياطية غير موجودة أو غير صالحة.")
@@ -1071,3 +1117,76 @@ def backup_delete(
         request=request,
     )
     return True
+
+
+def backup_restore(
+    *,
+    filename: str,
+    actor: AbstractBaseUser | None = None,
+    request: HttpRequest | None = None,
+) -> Path:
+    """Verify AEAD signature, validate backup in staging, snapshot current DB, and restore atomically."""
+    _require_backup_actor(actor)
+
+    backup_path = get_backup_path(filename)
+    if backup_path is None:
+        reason = "النسخة الاحتياطية غير موجودة أو اسم الملف غير صالح."
+        _log_backup_restore_attempt(
+            actor=actor,
+            filename=filename,
+            status='failed',
+            description=f"فشلت استعادة النسخة الاحتياطية ({filename}): {reason}",
+            error=reason,
+            request=request,
+        )
+        raise ValidationError(reason)
+
+    staged_path: Path | None = None
+    safety_backup_name: str | None = None
+    try:
+        encrypted_bytes = backup_path.read_bytes()
+        plaintext = decrypt_backup_bytes(encrypted_bytes=encrypted_bytes)
+        payload_kind, staged_path = validate_and_stage_backup_payload(plaintext=plaintext)
+
+        safety_path = create_database_backup()
+        safety_backup_name = safety_path.name
+
+        apply_staged_backup(payload_kind=payload_kind, staged_path=staged_path)
+    except ValidationError as exc:
+        reason = '; '.join(exc.messages)
+        _log_backup_restore_attempt(
+            actor=actor,
+            filename=backup_path.name,
+            status='failed',
+            description=f"فشلت استعادة النسخة الاحتياطية ({backup_path.name}): {reason}",
+            safety_backup=safety_backup_name,
+            error=reason,
+            request=request,
+        )
+        raise
+    except Exception as exc:
+        reason = f"فشلت عملية الاستعادة وتم التراجع تلقائياً: {exc}"
+        _log_backup_restore_attempt(
+            actor=actor,
+            filename=backup_path.name,
+            status='failed',
+            description=f"فشلت استعادة النسخة الاحتياطية ({backup_path.name}): {reason}",
+            safety_backup=safety_backup_name,
+            error=str(exc),
+            request=request,
+        )
+        raise ValidationError(reason) from exc
+    finally:
+        if staged_path is not None:
+            staged_path.unlink(missing_ok=True)
+
+    cache.delete('hmms_system_settings')
+    _log_backup_restore_attempt(
+        actor=actor,
+        filename=backup_path.name,
+        status='success',
+        description=f"تمت استعادة النسخة الاحتياطية بنجاح: {backup_path.name}",
+        safety_backup=safety_backup_name,
+        request=request,
+    )
+    return backup_path

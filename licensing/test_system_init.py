@@ -470,3 +470,116 @@ class LicensingSelectorsAndServicesTests(TestCase):
             updated_count = services.deactivate_system_licenses(system_id=system_id)
             assert updated_count == 1
             assert selectors.get_active_license(system_id=system_id, active_only=True) is None
+
+
+class InitSystemCommandTests(TestCase):
+    def test_init_system_creates_integrity_and_keys_without_creating_users_or_prompting(self):
+        from io import StringIO
+        from django.contrib.auth import get_user_model
+        from django.core.management import call_command
+        from licensing.system_init import get_secure_storage_paths, verify_system_integrity
+
+        User = get_user_model()
+        assert User.objects.count() == 0
+
+        with tempfile.TemporaryDirectory() as tmpdir, patch.dict(os.environ, {'SERVICING_KEY_DIR': tmpdir}):
+            out = StringIO()
+            with patch('builtins.input', side_effect=AssertionError('init_system must not prompt for input')):
+                call_command('init_system', stdout=out)
+
+            output = out.getvalue()
+            assert 'System initialization complete.' in output
+            assert 'Superuser ready' not in output
+            assert User.objects.count() == 0
+
+            record = SystemIntegrity.objects.filter(is_active=True).first()
+            assert record is not None
+            paths = get_secure_storage_paths()
+            assert paths['private_key_path'].exists()
+            assert paths['public_key_path'].exists()
+            assert verify_system_integrity() is True
+
+            # Re-running without --force keeps existing record and creates no users
+            second_out = StringIO()
+            call_command('init_system', stdout=second_out)
+            assert 'System is already initialized.' in second_out.getvalue()
+            assert SystemIntegrity.objects.get(is_active=True).system_id == record.system_id
+            assert User.objects.count() == 0
+
+            # Re-running with --force regenerates system_id/keys and still creates no users
+            force_out = StringIO()
+            call_command('init_system', force=True, stdout=force_out)
+            assert 'System initialization complete.' in force_out.getvalue()
+            assert SystemIntegrity.objects.get(is_active=True).system_id != record.system_id
+            assert verify_system_integrity() is True
+            assert User.objects.count() == 0
+
+    def test_end_to_end_developer_generator_roundtrip_activation_and_middleware(self):
+        from django.conf import settings
+        from django.contrib.auth import get_user_model
+        from django.core.management import call_command
+        from licensing.middleware import validate_license_state
+
+        assert 'BEGIN PUBLIC KEY' in (settings.DEVELOPER_PUBLIC_KEY or '')
+
+        with (
+            tempfile.TemporaryDirectory() as tmpdir,
+            patch.dict(os.environ, {'SERVICING_KEY_DIR': tmpdir}),
+            patch.object(developer_generator, 'LEDGER_PATH', Path(tmpdir) / 'vendor_licenses.db'),
+        ):
+            call_command('init_system', verbosity=0)
+
+            dev_dir = Path(tmpdir) / 'developer'
+            dev_keys = developer_generator.generate_keypair(dev_dir)
+            dev_public_pem = dev_keys['public_path'].read_text(encoding='utf-8')
+            dev_private_key = developer_generator.load_private_key(dev_keys['private_path'])
+
+            user = get_user_model().objects.create_superuser(
+                'roundtripadmin',
+                'roundtrip@example.com',
+                'StrongPass123!',
+            )
+            client = Client()
+            client.force_login(user)
+
+            with override_settings(DEVELOPER_PUBLIC_KEY=dev_public_pem):
+                req_resp = client.post(
+                    '/licensing/request/',
+                    {'request_type': LicenseRequest.LICENSE_MONTHLY, 'organization_name': 'City Hospital'},
+                )
+                assert req_resp.status_code == 200
+                licreq_bundle = json.loads(req_resp.content.decode('utf-8'))
+                assert licreq_bundle['format'] == 'vendor_encrypted'
+
+                decrypted_req = developer_generator.decrypt_payload(licreq_bundle, dev_private_key)
+                verified_req = developer_generator.verify_request_payload(decrypted_req)
+                lic_path, _ = developer_generator.issue_license_from_request(
+                    verified_req,
+                    private_key_path=dev_keys['private_path'],
+                    output_dir=Path(tmpdir) / 'licenses',
+                )
+                lic_bytes = lic_path.read_bytes()
+                # Prefix UTF-8 BOM to verify BOM-tolerant JSON parsing in activation view
+                bom_lic_file = SimpleUploadedFile(
+                    lic_path.name,
+                    b'\xef\xbb\xbf' + lic_bytes,
+                    content_type='application/json',
+                )
+
+                cache.delete('licensing:system_status:valid')
+                act_resp = client.post('/licensing/activate/', {'license_file': bom_lic_file})
+                assert act_resp.status_code == 200
+                assert act_resp.context.get('upload_error') is None
+                assert act_resp.context['active_license'].is_active is True
+                assert cache.get('licensing:system_status:valid') is True
+
+                cache.delete('licensing:system_status:valid')
+                assert validate_license_state() is True
+
+                # Failed activation logs exact internal reason without exposing it in UI
+                bad_file = SimpleUploadedFile('bad.lic', b'{"invalid": true}', content_type='application/json')
+                with self.assertLogs('licensing.views', level='WARNING') as captured_logs:
+                    fail_resp = client.post('/licensing/activate/', {'license_file': bad_file})
+                assert fail_resp.status_code == 200
+                assert 'upload_error' in fail_resp.context
+                assert any('License activation rejected' in msg for msg in captured_logs.output)
