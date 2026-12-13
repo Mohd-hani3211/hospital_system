@@ -1,23 +1,34 @@
+from datetime import timedelta
+
 from django.contrib.auth.models import User
-from django.core.exceptions import ValidationError
-from django.test import TestCase
+from django.contrib.messages import get_messages
+from django.contrib.messages.middleware import MessageMiddleware
+from django.contrib.sessions.middleware import SessionMiddleware
+from django.core.cache import cache
+from django.core.exceptions import PermissionDenied, ValidationError
+from django.test import RequestFactory, TestCase
+from django.urls import reverse
+from django.utils import timezone
 
 from accounts.models import (
     ApprovalDelegation,
     ApprovalLevel,
     ApprovalWorkflow,
+    AuditLog,
     JobTitle,
     JobTitlePermission,
     Profile,
     Specialty,
 )
 from hospital_units.models import Building, Department, Floor
+from maintenance import selectors, services
 from maintenance.models import (
     CompleteReportApproval,
     MaintenanceRequest,
     Notification,
     SparePartApproval,
     SparePartRequest,
+    SpareParts,
     complete_report as CompleteReport,
 )
 from maintenance.notifications import notify_delegated_spare_part_approval
@@ -539,3 +550,1024 @@ class DynamicApprovalHierarchyTests(TestCase):
         self.assertEqual(approval['employee_label'], 'الموظفون')
         self.assertIn(first_user.username, approval['current_required_employees'])
         self.assertIn(second_user.username, approval['current_required_employees'])
+
+
+class MaintenanceTestMixin:
+    def init_maintenance_fixtures(self):
+        self.building = Building.objects.create(name='Central Building')
+        self.floor = Floor.objects.create(building=self.building, name='First Floor')
+        self.department = Department.objects.create(floor=self.floor, name='Radiology')
+        self.other_department = Department.objects.create(floor=self.floor, name='Laboratory')
+        self.specialty = Specialty.objects.create(name='HVAC')
+        self.counter = 200
+
+        self.dept_manager_job = JobTitle.objects.create(title_name='Department Head')
+        self.dept_manager_perm = JobTitlePermission.objects.create(
+            job_title=self.dept_manager_job,
+            is_department_manager=True,
+            can_add_maintenance=True,
+            can_edit_pending_maintenance=True,
+            can_approve_store_requisition=True,
+            can_approve_purchase_order=True,
+            can_approve_achievement_report=True,
+        )
+        self.engineer_job = JobTitle.objects.create(title_name='Maintenance Engineer')
+        self.engineer_perm = JobTitlePermission.objects.create(
+            job_title=self.engineer_job,
+            is_engineer=True,
+            can_add_spare_parts=True,
+            can_edit_delete_pending_parts=True,
+            can_confirm_issuance=True,
+            can_add_achievement_report=True,
+            can_edit_delete_pending_report=True,
+        )
+        self.supervisor_job = JobTitle.objects.create(title_name='Maintenance Supervisor')
+        self.supervisor_perm = JobTitlePermission.objects.create(
+            job_title=self.supervisor_job,
+            can_approve_maintenance=True,
+            can_view_all_departments=True,
+            can_view_dashboard=True,
+            can_add_maintenance=True,
+            can_edit_pending_maintenance=True,
+            can_approve_purchase_order=True,
+            can_approve_store_requisition=True,
+            can_approve_achievement_report=True,
+        )
+        self.procurement_job = JobTitle.objects.create(title_name='Procurement Officer')
+        self.procurement_perm = JobTitlePermission.objects.create(
+            job_title=self.procurement_job,
+            can_view_all_departments=True,
+            can_register_spare_part_available=True,
+            can_approve_purchase_order=True,
+        )
+        self.store_job = JobTitle.objects.create(title_name='Store Keeper')
+        self.store_perm = JobTitlePermission.objects.create(
+            job_title=self.store_job,
+            can_view_all_departments=True,
+            can_issue_from_store=True,
+            can_approve_store_requisition=True,
+        )
+        self.plain_job = JobTitle.objects.create(title_name='Observer')
+        self.plain_perm = JobTitlePermission.objects.create(job_title=self.plain_job)
+
+        self.dept_manager = self.create_user_with_profile(
+            'dept_mgr',
+            self.dept_manager_job,
+            first_name='Dept',
+            last_name='Manager',
+            managing_department=self.department,
+        )
+        self.other_dept_manager = self.create_user_with_profile(
+            'other_dept_mgr',
+            self.dept_manager_job,
+            first_name='Other',
+            last_name='Manager',
+            managing_department=self.other_department,
+        )
+        self.engineer = self.create_user_with_profile(
+            'eng_user',
+            self.engineer_job,
+            first_name='Eng',
+            last_name='One',
+            specialty=self.specialty,
+        )
+        self.supervisor = self.create_user_with_profile(
+            'sup_user',
+            self.supervisor_job,
+            first_name='Sup',
+            last_name='User',
+        )
+        self.procurement = self.create_user_with_profile(
+            'proc_user',
+            self.procurement_job,
+            first_name='Proc',
+            last_name='User',
+        )
+        self.store_keeper = self.create_user_with_profile(
+            'store_user',
+            self.store_job,
+            first_name='Store',
+            last_name='User',
+        )
+        self.plain_user = self.create_user_with_profile(
+            'plain_user',
+            self.plain_job,
+            first_name='Plain',
+            last_name='User',
+        )
+
+    def create_user_with_profile(
+        self,
+        username,
+        job_title,
+        *,
+        first_name='',
+        last_name='',
+        specialty=None,
+        managing_department=None,
+    ):
+        self.counter += 1
+        user = User.objects.create_user(
+            username=username,
+            password='password123',
+            first_name=first_name,
+            last_name=last_name,
+        )
+        Profile.objects.create(
+            user=user,
+            job_title=job_title,
+            specialty=specialty,
+            managing_department=managing_department,
+            phone_number=f'710000{self.counter}',
+            employee_id=f'MNT-{self.counter}',
+        )
+        return user
+
+    def setup_approval_levels(self):
+        self.purchase_level_1 = ApprovalLevel.objects.create(
+            workflow_type=ApprovalWorkflow.PURCHASE,
+            order_number=1,
+            job_title=self.supervisor_job,
+        )
+        self.purchase_level_2 = ApprovalLevel.objects.create(
+            workflow_type=ApprovalWorkflow.PURCHASE,
+            order_number=2,
+            job_title=self.procurement_job,
+        )
+        self.store_level_1 = ApprovalLevel.objects.create(
+            workflow_type=ApprovalWorkflow.STORE_ISSUE,
+            order_number=1,
+            job_title=self.store_job,
+        )
+        self.report_level_1 = ApprovalLevel.objects.create(
+            workflow_type=ApprovalWorkflow.ACHIEVEMENT_REPORT,
+            order_number=1,
+            job_title=self.supervisor_job,
+        )
+
+
+class MaintenanceSelectorsTests(MaintenanceTestMixin, TestCase):
+    def setUp(self):
+        self.init_maintenance_fixtures()
+        self.setup_approval_levels()
+        self.pending_req = MaintenanceRequest.objects.create(
+            description='AC leakage in Radiology',
+            requester=self.dept_manager,
+            department=self.department,
+            required_specialty=self.specialty,
+            priority='critical',
+            status='pending',
+        )
+        self.active_req = MaintenanceRequest.objects.create(
+            description='Chiller noise',
+            requester=self.other_dept_manager,
+            department=self.other_department,
+            required_specialty=self.specialty,
+            assigned_technician=self.engineer.profile,
+            priority='low',
+            status='awaiting_parts',
+        )
+        self.completed_req = MaintenanceRequest.objects.create(
+            description='Fan repaired',
+            requester=self.dept_manager,
+            department=self.department,
+            required_specialty=self.specialty,
+            assigned_technician=self.engineer.profile,
+            priority='medium',
+            status='completed',
+            completed_at=timezone.now(),
+        )
+        self.spare_req = SparePartRequest.objects.create(
+            maintenance_request=self.active_req,
+            engineer=self.engineer.profile,
+            order_kind='purchase_requisition',
+            description='Compressor belt',
+            status='awaiting_for_accepenace',
+        )
+        SpareParts.objects.create(order=self.spare_req, part_name='V-Belt', quantity=2)
+        self.issued_spare_req = SparePartRequest.objects.create(
+            maintenance_request=self.completed_req,
+            engineer=self.engineer.profile,
+            order_kind='store_requisition',
+            description='Air filter',
+            status='avaliable_parts_issued',
+            acceptance=1,
+            completed_at=timezone.now(),
+        )
+        SpareParts.objects.create(order=self.issued_spare_req, part_name='Filter', quantity=1, acceptance=1)
+        self.report = CompleteReport.objects.create(
+            maintenance_request=self.completed_req,
+            complete_report='Replaced fan motor',
+            status='accepted',
+            acceptance=1,
+        )
+
+    def test_visibility_and_or_404_selectors(self):
+        self.assertTrue(selectors.user_has_all_departments_access(user=self.supervisor))
+        self.assertFalse(selectors.user_has_all_departments_access(user=self.dept_manager))
+        self.assertTrue(selectors.user_can_view_dashboard(user=self.supervisor))
+        self.assertFalse(selectors.user_can_view_dashboard(user=self.dept_manager))
+
+        dept_visible = list(selectors.get_visible_maintenance_requests(user=self.dept_manager))
+        self.assertIn(self.pending_req, dept_visible)
+        self.assertIn(self.completed_req, dept_visible)
+        self.assertNotIn(self.active_req, dept_visible)
+
+        active_sup = list(selectors.get_active_maintenance_requests(user=self.supervisor))
+        self.assertEqual(set(active_sup), {self.pending_req, self.active_req})
+        final_sup = list(selectors.get_final_maintenance_requests(user=self.supervisor))
+        self.assertEqual(final_sup, [self.completed_req])
+
+        self.assertEqual(
+            selectors.get_visible_maintenance_request_or_404(user=self.supervisor, pk=self.pending_req.pk),
+            self.pending_req,
+        )
+        self.assertEqual(
+            selectors.get_visible_spare_part_request_or_404(user=self.supervisor, pk=self.spare_req.pk),
+            self.spare_req,
+        )
+        self.assertEqual(
+            selectors.get_visible_complete_report_or_404(user=self.supervisor, pk=self.report.pk),
+            self.report,
+        )
+
+    def test_filtering_sorting_and_filter_options(self):
+        base_qs = selectors.get_active_maintenance_requests(
+            user=self.supervisor,
+            queryset=selectors.maintenance_queryset(),
+        )
+        filtered = selectors.apply_maintenance_filters(
+            queryset=base_qs,
+            user=self.supervisor,
+            q='leakage',
+            status='pending',
+            department=self.department.pk,
+            priority='critical',
+            only_my_actions='1',
+        )
+        self.assertEqual(list(filtered), [self.pending_req])
+
+        sorted_qs = list(selectors.apply_maintenance_sorting(queryset=base_qs, sort='priority'))
+        self.assertEqual(sorted_qs[0], self.pending_req)
+
+        options = selectors.get_maintenance_filter_options(base_queryset=base_qs, user=self.supervisor)
+        self.assertTrue(options['statuses'])
+        self.assertEqual(len(options['departments']), 2)
+
+        hist_qs = selectors.get_final_maintenance_requests(
+            user=self.supervisor,
+            queryset=selectors.maintenance_queryset(),
+        )
+        hist_filtered = selectors.apply_maintenance_history_filters(
+            queryset=hist_qs,
+            q=str(self.completed_req.pk),
+            status='completed',
+        )
+        self.assertEqual(list(hist_filtered), [self.completed_req])
+        self.assertEqual(
+            list(selectors.apply_maintenance_history_sorting(queryset=hist_qs, sort='id_asc')),
+            [self.completed_req],
+        )
+
+        spare_qs = selectors.get_active_spare_part_requests(
+            user=self.supervisor,
+            queryset=selectors.spare_part_request_queryset(),
+        )
+        spare_filtered = selectors.apply_spare_part_filters(
+            queryset=spare_qs,
+            user=self.supervisor,
+            q='V-Belt',
+            order_kind='purchase_requisition',
+            only_my_actions=True,
+        )
+        self.assertEqual(list(spare_filtered), [self.spare_req])
+        spare_hist_qs = selectors.get_final_spare_part_requests(
+            user=self.supervisor,
+            queryset=selectors.spare_part_request_queryset(),
+        )
+        self.assertEqual(
+            list(selectors.apply_spare_part_history_filters(queryset=spare_hist_qs, q='Filter')),
+            [self.issued_spare_req],
+        )
+
+    def test_context_builders_notifications_and_dashboard_selectors(self):
+        items, show_modals = selectors.build_maintenance_list_items(
+            objects=[self.pending_req, self.active_req],
+            user=self.supervisor,
+        )
+        self.assertEqual(len(items), 2)
+        self.assertTrue(show_modals)
+        self.assertTrue(items[1].can_approve_spare_part_from_card)
+
+        detail_ctx = selectors.build_maintenance_detail_context(
+            maintenance_request=self.active_req,
+            user=self.supervisor,
+        )
+        self.assertIn('approval_tracking_sections', detail_ctx)
+        self.assertTrue(detail_ctx['spare_part_requests'][0].can_approve)
+
+        spare_items = selectors.build_spare_part_list_items(
+            objects=[self.spare_req],
+            user=self.supervisor,
+        )
+        self.assertTrue(spare_items[0].can_take_approval_action)
+        self.assertTrue(spare_items[0].approval_actions)
+
+        spare_detail_ctx = selectors.build_spare_part_detail_context(
+            part_request=self.spare_req,
+            user=self.supervisor,
+        )
+        self.assertEqual(spare_detail_ctx['next_approval_level'], self.purchase_level_1)
+
+        with self.assertRaises(PermissionDenied):
+            selectors.normalize_requested_approval_mode(value='invalid_mode')
+        self.assertEqual(selectors.normalize_requested_approval_mode(value='delegated'), 'delegated')
+
+        unread_notif = Notification.objects.create(
+            recipient=self.dept_manager,
+            title='N1',
+            message='Visible',
+            related_maintenance_request=self.pending_req,
+            url=reverse('request_maintenance_details', kwargs={'pk': self.pending_req.pk}),
+        )
+        hidden_notif = Notification.objects.create(
+            recipient=self.dept_manager,
+            title='N2',
+            message='Hidden',
+            related_maintenance_request=self.active_req,
+            url=reverse('request_maintenance_details', kwargs={'pk': self.active_req.pk}),
+            is_read=True,
+        )
+        unread_qs, status_filter = selectors.user_notifications_queryset(user=self.dept_manager, status='unread')
+        self.assertEqual(status_filter, 'unread')
+        self.assertEqual(list(unread_qs), [unread_notif])
+        self.assertEqual(selectors.unread_notifications_count(user=self.dept_manager), 1)
+        self.assertEqual(
+            selectors.resolve_notification_redirect_url(
+                user=self.dept_manager,
+                notification=unread_notif,
+                allowed_hosts={'testserver'},
+            ),
+            reverse('request_maintenance_details', kwargs={'pk': self.pending_req.pk}),
+        )
+        with self.assertRaises(PermissionDenied):
+            selectors.resolve_notification_redirect_url(
+                user=self.dept_manager,
+                notification=hidden_notif,
+                allowed_hosts={'testserver'},
+            )
+
+        sidebar = selectors.get_sidebar_counts(user=self.supervisor)
+        self.assertEqual(sidebar['maintenance_action_required_count'], 2)
+        self.assertEqual(sidebar['spare_part_action_required_count'], 1)
+
+        custom_range = selectors.get_dashboard_date_range(
+            period='custom',
+            from_date='2026-02-10',
+            to_date='2026-02-01',
+        )
+        self.assertLessEqual(custom_range['start_date'], custom_range['end_date'])
+        dash_ctx = selectors.build_maintenance_dashboard_context(
+            user=self.supervisor,
+            period='today',
+        )
+        self.assertTrue(dash_ctx['dashboard_has_data'])
+        self.assertIn('kpis', dash_ctx)
+
+
+class MaintenanceServicesTests(MaintenanceTestMixin, TestCase):
+    def setUp(self):
+        self.init_maintenance_fixtures()
+        self.setup_approval_levels()
+
+    def test_maintenance_create_update_delete_and_validation(self):
+        unassigned_mgr_user = self.create_user_with_profile('mgr_no_dept', self.dept_manager_job)
+        with self.assertRaises(ValidationError) as ctx:
+            services.maintenance_request_create(
+                actor=unassigned_mgr_user,
+                description='Broken AC',
+                required_specialty=self.specialty,
+            )
+        self.assertIn('department', ctx.exception.message_dict)
+        self.assertIn('__all__', ctx.exception.message_dict)
+
+        with self.assertRaises(PermissionDenied):
+            services.maintenance_request_create(
+                actor=self.plain_user,
+                description='Broken AC',
+                required_specialty=self.specialty,
+                department=self.department,
+            )
+
+        with self.assertRaises(ValidationError):
+            services.maintenance_request_create(
+                actor=self.supervisor,
+                description='Missing dept',
+                required_specialty=self.specialty,
+                department=None,
+            )
+
+        created = services.maintenance_request_create(
+            actor=self.dept_manager,
+            description='Chiller fault',
+            required_specialty=self.specialty,
+            department=self.other_department,  # overridden to managing_department
+            priority='high',
+        )
+        self.assertEqual(created.department, self.department)
+        self.assertEqual(created.status, 'pending')
+        self.assertTrue(AuditLog.objects.filter(model_name='MaintenanceRequest', object_id=str(created.pk)).exists())
+        self.assertTrue(Notification.objects.filter(recipient=self.supervisor, related_maintenance_request=created).exists())
+
+        updated = services.maintenance_request_update(
+            maintenance_request=created,
+            actor=self.dept_manager,
+            description='Chiller fault updated',
+            department=self.department,
+            required_specialty=self.specialty,
+            priority='critical',
+        )
+        self.assertEqual(updated.description, 'Chiller fault updated')
+        self.assertEqual(updated.priority, 'critical')
+
+        services.maintenance_request_delete(maintenance_request=updated, actor=self.dept_manager)
+        self.assertFalse(MaintenanceRequest.objects.filter(pk=created.pk).exists())
+
+    def test_reject_and_assignment_workflow_services(self):
+        req = services.maintenance_request_create(
+            actor=self.dept_manager,
+            description='Pump leak',
+            required_specialty=self.specialty,
+        )
+        with self.assertRaises(ValidationError):
+            services.maintenance_request_reject(maintenance_request=req, actor=self.supervisor, cause='   ')
+
+        rejected = services.maintenance_request_reject(
+            maintenance_request=req,
+            actor=self.supervisor,
+            cause='Duplicate request',
+        )
+        self.assertEqual(rejected.status, 'rejected')
+        self.assertTrue(rejected.is_rejected)
+
+        req2 = services.maintenance_request_create(
+            actor=self.dept_manager,
+            description='Generator check',
+            required_specialty=self.specialty,
+        )
+        with self.assertRaises(ValidationError):
+            services.maintenance_request_approve(maintenance_request=req2, actor=self.supervisor, engineer_id='')
+        with self.assertRaises(ValidationError):
+            services.maintenance_request_approve(
+                maintenance_request=req2,
+                actor=self.supervisor,
+                engineer=self.plain_user.profile,
+            )
+
+        assigned = services.maintenance_request_approve(
+            maintenance_request=req2,
+            actor=self.supervisor,
+            engineer_id=self.engineer.profile.pk,
+        )
+        self.assertEqual(assigned.status, 'assigned')
+        self.assertEqual(assigned.assigned_technician, self.engineer.profile)
+
+        rejected_assign = services.maintenance_request_execute_assignment(
+            maintenance_request=assigned,
+            actor=self.engineer,
+            action='reject_assignment',
+        )
+        self.assertEqual(rejected_assign.status, 'reject_assignment')
+        self.assertIsNone(rejected_assign.assigned_technician)
+
+        reassigned = services.maintenance_request_approve(
+            maintenance_request=rejected_assign,
+            actor=self.supervisor,
+            engineer=self.engineer.profile,
+        )
+        started = services.maintenance_request_execute_assignment(
+            maintenance_request=reassigned,
+            actor=self.engineer,
+            action='accept_assignment',
+        )
+        self.assertEqual(started.status, 'accept_assignment_start_progress')
+
+    def test_full_spare_part_purchase_and_complete_report_services(self):
+        req = services.maintenance_request_create(
+            actor=self.dept_manager,
+            description='AC compressor failure',
+            required_specialty=self.specialty,
+        )
+        services.maintenance_request_approve(
+            maintenance_request=req,
+            actor=self.supervisor,
+            engineer=self.engineer.profile,
+        )
+        services.maintenance_request_execute_assignment(
+            maintenance_request=req,
+            actor=self.engineer,
+            action='accept_assignment',
+        )
+
+        with self.assertRaises(ValidationError):
+            services.spare_part_request_create(
+                maintenance_request=req,
+                actor=self.engineer,
+                order_kind='purchase_requisition',
+                description='No parts',
+                parts=[],
+            )
+        with self.assertRaises(ValidationError):
+            services.spare_part_request_create(
+                maintenance_request=req,
+                actor=self.engineer,
+                order_kind='purchase_requisition',
+                description='Zero qty',
+                parts=[{'part_name': 'Valve', 'quantity': 0}],
+            )
+
+        spare_req = services.spare_part_request_create(
+            maintenance_request=req,
+            actor=self.engineer,
+            order_kind='purchase_requisition',
+            description='Need compressor and valve',
+            parts=[
+                {'part_name': 'Compressor', 'quantity': 1},
+                {'part_name': 'Valve', 'quantity': 2},
+            ],
+        )
+        req.refresh_from_db()
+        self.assertEqual(req.status, 'awaiting_parts')
+        self.assertEqual(spare_req.spare_parts.count(), 2)
+
+        # Partial rejection at level 1 -> only Valve rejected, Compressor advances
+        valve = spare_req.spare_parts.get(part_name='Valve')
+        with self.assertRaises(ValidationError):
+            services.reject_spare_part_request(
+                spare_part_request=spare_req,
+                actor=self.supervisor,
+                cause='   ',
+            )
+        services.reject_spare_part_request(
+            spare_part_request=spare_req,
+            actor=self.supervisor,
+            cause='Valve already in stock',
+            rejected_part_ids=[valve.pk],
+        )
+        self.assertEqual(spare_req.acceptance, 1)
+        self.assertEqual(spare_req.status, 'awaiting_for_accepenace')
+        with self.assertRaises(PermissionDenied):
+            services.approve_spare_part_request(spare_part_request=spare_req, actor=self.supervisor)
+
+        # Level 2 approval -> waiting_purchase_accepted_parts -> mark_available -> issue -> confirm
+        services.approve_spare_part_request(spare_part_request=spare_req, actor=self.procurement)
+        self.assertEqual(spare_req.status, 'waiting_purchase_accepted_parts')
+
+        services.approve_spare_part_request(
+            spare_part_request=spare_req,
+            actor=self.procurement,
+            action='mark_available',
+        )
+        self.assertEqual(spare_req.status, 'bought_available_parts')
+
+        services.approve_spare_part_request(
+            spare_part_request=spare_req,
+            actor=self.store_keeper,
+            action='issue',
+        )
+        self.assertEqual(spare_req.status, 'avaliable_parts_issued_waiting_confirmation')
+
+        services.approve_spare_part_request(
+            spare_part_request=spare_req,
+            actor=self.engineer,
+            action='confirm_issuance',
+        )
+        self.assertEqual(spare_req.status, 'avaliable_parts_issued')
+        req.refresh_from_db()
+        self.assertEqual(req.status, 'obtained_parts')
+
+        # Complete report submit -> reject -> resubmit -> approve
+        with self.assertRaises(ValidationError):
+            services.complete_report_submit(
+                maintenance_request=req,
+                actor=self.engineer,
+                complete_report_text='   ',
+            )
+        report = services.complete_report_submit(
+            maintenance_request=req,
+            actor=self.engineer,
+            complete_report_text='Installed new compressor',
+        )
+        req.refresh_from_db()
+        self.assertEqual(req.status, 'awaiting_completed_report_acceptenace')
+
+        with self.assertRaises(ValidationError):
+            services.complete_report_reject(
+                actor=self.supervisor,
+                cause='',
+                report=report,
+            )
+        services.complete_report_reject(
+            actor=self.supervisor,
+            cause='Add serial number',
+            report=report,
+        )
+        req.refresh_from_db()
+        self.assertEqual(req.status, 'completed_report_rejected')
+
+        resubmitted = services.complete_report_submit(
+            maintenance_request=req,
+            actor=self.engineer,
+            complete_report_text='Installed new compressor SN-991',
+        )
+        self.assertEqual(resubmitted.pk, report.pk)
+        self.assertEqual(resubmitted.acceptance, 0)
+        self.assertFalse(resubmitted.approvals.exists())
+
+        approved_report = services.complete_report_approve(
+            actor=self.supervisor,
+            report=resubmitted,
+        )
+        self.assertEqual(approved_report.status, 'accepted')
+        req.refresh_from_db()
+        self.assertEqual(req.status, 'completed')
+        self.assertIsNotNone(req.completed_at)
+
+    def test_spare_part_reject_resubmit_and_notification_services(self):
+        req = services.maintenance_request_create(
+            actor=self.dept_manager,
+            description='Panel repair',
+            required_specialty=self.specialty,
+        )
+        services.maintenance_request_approve(
+            maintenance_request=req,
+            actor=self.supervisor,
+            engineer=self.engineer.profile,
+        )
+        services.maintenance_request_execute_assignment(
+            maintenance_request=req,
+            actor=self.engineer,
+            action='accept_assignment',
+        )
+        spare_req = services.spare_part_request_create(
+            maintenance_request=req,
+            actor=self.engineer,
+            order_kind='store_requisition',
+            description='Breaker needed',
+            parts=[{'part_name': 'Breaker 20A', 'quantity': 1}],
+        )
+        services.reject_spare_part_request(
+            spare_part_request=spare_req,
+            actor=self.store_keeper,
+            cause='Wrong rating',
+        )
+        self.assertEqual(spare_req.status, 'rejected')
+        req.refresh_from_db()
+        self.assertEqual(req.status, 'spare_parts_rejected')
+
+        resubmitted = services.spare_part_request_resubmit(
+            spare_part_request=spare_req,
+            actor=self.engineer,
+            order_kind='store_requisition',
+            description='Breaker 32A needed',
+            parts=[{'part_name': 'Breaker 32A', 'quantity': 2}],
+        )
+        self.assertEqual(resubmitted.status, 'awaiting_for_accepenace')
+        self.assertFalse(resubmitted.approvals.exists())
+
+        notif = Notification.objects.filter(recipient=self.engineer).first()
+        with self.assertRaises(PermissionDenied):
+            services.mark_notification_as_read(notification=notif, actor=self.supervisor)
+        services.mark_notification_as_read(notification=notif, actor=self.engineer)
+        notif.refresh_from_db()
+        self.assertTrue(notif.is_read)
+
+        Notification.objects.create(recipient=self.engineer, title='Extra', message='Unread')
+        updated_count = services.mark_all_notifications_as_read(user=self.engineer)
+        self.assertGreaterEqual(updated_count, 1)
+
+
+class MaintenanceViewsTests(MaintenanceTestMixin, TestCase):
+    def setUp(self):
+        cache.set('licensing:system_status:valid', True, timeout=7200)
+        self.init_maintenance_fixtures()
+        self.setup_approval_levels()
+
+    def tearDown(self):
+        cache.delete('licensing:system_status:valid')
+
+    def test_maintenance_crud_validation_and_list_history_views(self):
+        # Department manager without managing_department triggers ValidationError cleanly on create
+        from maintenance.forms import MaintenanceRequestForm
+        from maintenance.views import maintenanceRequestCreateView
+
+        unassigned_mgr = self.create_user_with_profile('view_mgr_no_dept', self.dept_manager_job)
+        factory = RequestFactory()
+        rf_request = factory.post(
+            reverse('request_create'),
+            {
+                'description': 'Water leak',
+                'department': self.department.pk,
+                'required_specialty': self.specialty.pk,
+                'priority': 'high',
+            },
+        )
+        rf_request.user = unassigned_mgr
+        SessionMiddleware(lambda req: None).process_request(rf_request)
+        rf_request.session.save()
+        MessageMiddleware(lambda req: None).process_request(rf_request)
+
+        create_view = maintenanceRequestCreateView()
+        create_view.setup(rf_request)
+        create_view.template_name = 'edit.html'
+        create_view.object = None
+        form = MaintenanceRequestForm(rf_request.POST, user=unassigned_mgr)
+        self.assertTrue(form.is_valid())
+        invalid_create = create_view.form_valid(form)
+        self.assertEqual(invalid_create.status_code, 200)
+        self.assertIn('department', form.errors)
+        self.assertTrue(list(get_messages(rf_request)))
+
+        # Valid creation by department manager
+        self.client.force_login(self.dept_manager)
+        create_resp = self.client.post(
+            reverse('request_create'),
+            {
+                'description': 'Labelling machine fault',
+                'required_specialty': self.specialty.pk,
+                'priority': 'high',
+            },
+        )
+        self.assertRedirects(create_resp, reverse('request_list'), fetch_redirect_response=False)
+        req = MaintenanceRequest.objects.get(description='Labelling machine fault')
+        self.assertEqual(req.department, self.department)
+
+        # List, history, detail views
+        list_resp = self.client.get(reverse('request_list'), {'q': 'Labelling', 'sort': 'priority'})
+        self.assertEqual(list_resp.status_code, 200)
+        self.assertEqual(len(list_resp.context['objects']), 1)
+
+        detail_resp = self.client.get(reverse('request_maintenance_details', kwargs={'pk': req.pk}))
+        self.assertEqual(detail_resp.status_code, 200)
+
+        edit_resp = self.client.post(
+            reverse('request_edit', kwargs={'pk': req.pk}),
+            {
+                'description': 'Labelling machine fault edited',
+                'required_specialty': self.specialty.pk,
+                'priority': 'critical',
+            },
+        )
+        self.assertRedirects(edit_resp, reverse('request_list'), fetch_redirect_response=False)
+        req.refresh_from_db()
+        self.assertEqual(req.description, 'Labelling machine fault edited')
+
+        # Other department manager cannot edit or view
+        self.client.force_login(self.other_dept_manager)
+        self.assertEqual(self.client.get(reverse('request_edit', kwargs={'pk': req.pk})).status_code, 404)
+
+        # Delete
+        self.client.force_login(self.dept_manager)
+        del_resp = self.client.post(reverse('request_delete', kwargs={'pk': req.pk}))
+        self.assertRedirects(del_resp, reverse('request_list'), fetch_redirect_response=False)
+        self.assertFalse(MaintenanceRequest.objects.filter(pk=req.pk).exists())
+
+    def test_full_request_spare_part_complete_report_views_flow(self):
+        self.client.force_login(self.dept_manager)
+        self.client.post(
+            reverse('request_create'),
+            {
+                'description': 'MRI chiller failure',
+                'required_specialty': self.specialty.pk,
+                'priority': 'critical',
+            },
+        )
+        req = MaintenanceRequest.objects.get(description='MRI chiller failure')
+
+        # Supervisor: reject validation error (empty cause), approve validation error (missing engineer), then assign
+        self.client.force_login(self.supervisor)
+        empty_reject_resp = self.client.post(
+            reverse('request_reject', kwargs={'pk': req.pk}),
+            {'cause': '   '},
+            follow=True,
+        )
+        self.assertEqual(empty_reject_resp.status_code, 200)
+        req.refresh_from_db()
+        self.assertEqual(req.status, 'pending')
+
+        bad_approve_resp = self.client.post(
+            reverse('request_approve', kwargs={'pk': req.pk}),
+            {'assigned_to': ''},
+            follow=True,
+        )
+        self.assertEqual(bad_approve_resp.status_code, 200)
+        req.refresh_from_db()
+        self.assertEqual(req.status, 'pending')
+
+        approve_resp = self.client.post(
+            reverse('request_approve', kwargs={'pk': req.pk}),
+            {'assigned_to': self.engineer.profile.pk, 'next': 'detail'},
+        )
+        self.assertRedirects(
+            approve_resp,
+            reverse('request_maintenance_details', kwargs={'pk': req.pk}),
+            fetch_redirect_response=False,
+        )
+
+        # Engineer: accept assignment
+        self.client.force_login(self.engineer)
+        exec_resp = self.client.post(
+            reverse('request_maintenance_excute', kwargs={'pk': req.pk}),
+            {'action': 'accept_assignment'},
+        )
+        self.assertRedirects(exec_resp, reverse('request_list'), fetch_redirect_response=False)
+        req.refresh_from_db()
+        self.assertEqual(req.status, 'accept_assignment_start_progress')
+
+        # Engineer: invalid spare part formset renders modal (200)
+        invalid_sp_resp = self.client.post(
+            reverse('spare_part_create', kwargs={'pk': req.pk}),
+            {
+                'order_kind': 'purchase_requisition',
+                'description': 'Need relay',
+                'spare_parts-TOTAL_FORMS': '1',
+                'spare_parts-INITIAL_FORMS': '0',
+                'spare_parts-MIN_NUM_FORMS': '1',
+                'spare_parts-MAX_NUM_FORMS': '1000',
+                'spare_parts-0-part_name': 'Relay',
+                'spare_parts-0-quantity': '0',
+            },
+        )
+        self.assertEqual(invalid_sp_resp.status_code, 200)
+        self.assertTrue(invalid_sp_resp.context['spare_part_modal_open'])
+
+        # Engineer: valid spare part creation
+        create_sp_resp = self.client.post(
+            reverse('spare_part_create', kwargs={'pk': req.pk}),
+            {
+                'order_kind': 'purchase_requisition',
+                'description': 'Need relay',
+                'spare_parts-TOTAL_FORMS': '1',
+                'spare_parts-INITIAL_FORMS': '0',
+                'spare_parts-MIN_NUM_FORMS': '1',
+                'spare_parts-MAX_NUM_FORMS': '1000',
+                'spare_parts-0-part_name': 'Relay 24V',
+                'spare_parts-0-quantity': '2',
+            },
+        )
+        self.assertRedirects(create_sp_resp, reverse('request_list'), fetch_redirect_response=False)
+        spare_req = SparePartRequest.objects.get(maintenance_request=req)
+        part_item = spare_req.spare_parts.get()
+
+        # Engineer updates pending spare part request & verify old_data audit log preserved
+        update_sp_resp = self.client.post(
+            reverse('spare_part_update', kwargs={'pk': spare_req.pk}),
+            {
+                'order_kind': 'purchase_requisition',
+                'description': 'Need relay updated',
+                'spare_parts-TOTAL_FORMS': '1',
+                'spare_parts-INITIAL_FORMS': '1',
+                'spare_parts-MIN_NUM_FORMS': '1',
+                'spare_parts-MAX_NUM_FORMS': '1000',
+                'spare_parts-0-id': str(part_item.pk),
+                'spare_parts-0-order': str(spare_req.pk),
+                'spare_parts-0-part_name': 'Relay 24V',
+                'spare_parts-0-quantity': '3',
+            },
+        )
+        self.assertRedirects(update_sp_resp, reverse('request_list'), fetch_redirect_response=False)
+        spare_req.refresh_from_db()
+        self.assertEqual(spare_req.description, 'Need relay updated')
+        update_audit = AuditLog.objects.filter(
+            model_name='SparePartRequest',
+            object_id=str(spare_req.pk),
+            action_type=AuditLog.ACTION_UPDATE,
+        ).first()
+        self.assertIsNotNone(update_audit)
+        self.assertEqual(update_audit.old_data['description'], 'Need relay')
+        self.assertEqual(update_audit.new_data['description'], 'Need relay updated')
+
+        # Supervisor views spare part list & detail, approves level 1 from card
+        self.client.force_login(self.supervisor)
+        self.assertEqual(self.client.get(reverse('spare_part_list')).status_code, 200)
+        self.assertEqual(self.client.get(reverse('spare_part_details', kwargs={'pk': spare_req.pk})).status_code, 200)
+        self.client.post(reverse('spare_part_approve_from_card', kwargs={'pk': spare_req.pk}))
+
+        # Procurement approves level 2 from detail -> mark available -> store keeper issue -> engineer confirm
+        self.client.force_login(self.procurement)
+        self.client.post(reverse('spare_part_approve_from_detail', kwargs={'pk': spare_req.pk}))
+        self.client.post(reverse('spare_part_mark_purchase_available_from_detail', kwargs={'pk': spare_req.pk}))
+
+        self.client.force_login(self.store_keeper)
+        self.client.post(reverse('spare_part_issue_from_store_from_detail', kwargs={'pk': spare_req.pk}))
+
+        self.client.force_login(self.engineer)
+        self.client.post(reverse('spare_part_confirm_issuance_from_detail', kwargs={'pk': spare_req.pk}))
+        req.refresh_from_db()
+        self.assertEqual(req.status, 'obtained_parts')
+        self.assertEqual(self.client.get(reverse('spare_part_history')).status_code, 200)
+
+        # Engineer submits whitespace complete_report -> handled as ValidationError without changing status
+        empty_report_resp = self.client.post(
+            reverse('request_maintenance_completed', kwargs={'pk': req.pk}),
+            {'complete_report': '   ', 'next': 'detail'},
+            follow=True,
+        )
+        self.assertEqual(empty_report_resp.status_code, 200)
+        self.assertContains(empty_report_resp, 'نص تقرير الإنجاز مطلوب.')
+        req.refresh_from_db()
+        self.assertEqual(req.status, 'obtained_parts')
+
+        # Engineer submits valid complete_report
+        self.client.post(
+            reverse('request_maintenance_completed', kwargs={'pk': req.pk}),
+            {'complete_report': 'Replaced relay and tested chiller', 'next': 'detail'},
+        )
+        report = req.completed_report.get()
+
+        # Supervisor rejects complete report with empty cause (ValidationError handled) then valid cause
+        self.client.force_login(self.supervisor)
+        self.client.post(
+            reverse('complete_report_reject_from_detail', kwargs={'pk': report.pk}),
+            {'cause': ''},
+        )
+        report.refresh_from_db()
+        self.assertEqual(report.status, 'awaiting_acceptenace')
+
+        self.client.post(
+            reverse('complete_report_reject_from_detail', kwargs={'pk': report.pk}),
+            {'cause': 'Attach test log'},
+        )
+        req.refresh_from_db()
+        self.assertEqual(req.status, 'completed_report_rejected')
+
+        # Engineer resubmits & supervisor approves from detail
+        self.client.force_login(self.engineer)
+        self.client.post(
+            reverse('request_maintenance_completed', kwargs={'pk': req.pk}),
+            {'complete_report': 'Replaced relay; test log attached'},
+        )
+        self.client.force_login(self.supervisor)
+        self.client.post(reverse('complete_report_approve_from_detail', kwargs={'pk': report.pk}))
+        req.refresh_from_db()
+        self.assertEqual(req.status, 'completed')
+
+        # History view shows completed request
+        hist_resp = self.client.get(reverse('request_history'), {'status': 'completed'})
+        self.assertEqual(hist_resp.status_code, 200)
+        self.assertEqual([obj.pk for obj in hist_resp.context['objects']], [req.pk])
+
+    def test_notification_and_dashboard_views_and_permissions(self):
+        req = services.maintenance_request_create(
+            actor=self.dept_manager,
+            description='Chiller alarm',
+            required_specialty=self.specialty,
+        )
+        other_req = services.maintenance_request_create(
+            actor=self.other_dept_manager,
+            description='Other dept alarm',
+            required_specialty=self.specialty,
+        )
+        unread = Notification.objects.create(
+            recipient=self.dept_manager,
+            title='Visible alert',
+            message='Check request',
+            related_maintenance_request=req,
+            url=reverse('request_maintenance_details', kwargs={'pk': req.pk}),
+        )
+        forbidden_notif = Notification.objects.create(
+            recipient=self.dept_manager,
+            title='Restricted alert',
+            message='No access',
+            related_maintenance_request=other_req,
+            url=reverse('request_maintenance_details', kwargs={'pk': other_req.pk}),
+        )
+
+        self.client.force_login(self.dept_manager)
+        notif_list = self.client.get(reverse('notifications_list'), {'status': 'unread'})
+        self.assertEqual(notif_list.status_code, 200)
+        self.assertEqual(notif_list.context['unread_notifications_count'], 2)
+
+        go_resp = self.client.get(reverse('notification_redirect', kwargs={'pk': unread.pk}))
+        self.assertRedirects(
+            go_resp,
+            reverse('request_maintenance_details', kwargs={'pk': req.pk}),
+            fetch_redirect_response=False,
+        )
+        unread.refresh_from_db()
+        self.assertTrue(unread.is_read)
+
+        forbidden_go = self.client.get(reverse('notification_redirect', kwargs={'pk': forbidden_notif.pk}))
+        self.assertEqual(forbidden_go.status_code, 403)
+
+        Notification.objects.create(recipient=self.dept_manager, title='Extra', message='Unread 2')
+        read_all_resp = self.client.post(reverse('mark_all_notifications_as_read'))
+        self.assertRedirects(read_all_resp, reverse('notifications_list'), fetch_redirect_response=False)
+        self.assertEqual(Notification.objects.filter(recipient=self.dept_manager, is_read=False).count(), 0)
+
+        # Dashboard access check
+        self.assertEqual(self.client.get(reverse('maintenance_dashboard')).status_code, 403)
+        self.client.force_login(self.supervisor)
+        dash_resp = self.client.get(reverse('maintenance_dashboard'), {'period': 'last_7_days'})
+        self.assertEqual(dash_resp.status_code, 200)
+        self.assertIn('kpis', dash_resp.context)
