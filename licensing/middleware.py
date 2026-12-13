@@ -1,11 +1,14 @@
-from datetime import timedelta
-
 from django.contrib import messages
 from django.core.cache import cache
 from django.shortcuts import redirect
 from django.utils import timezone
 
-from licensing.models import ActiveLicense, SystemIntegrity
+from licensing.selectors import get_active_license, get_active_system_integrity
+from licensing.services import (
+    LICENSE_STATUS_CACHE_KEY,
+    LICENSE_STATUS_CACHE_TIMEOUT,
+    deactivate_system_licenses,
+)
 from licensing.system_init import (
     SecurityLicenseException,
     get_secure_storage_paths,
@@ -26,7 +29,7 @@ EXEMPT_PATH_PREFIXES = (
 
 
 def _license_cache_key():
-    return 'licensing:system_status:valid'
+    return LICENSE_STATUS_CACHE_KEY
 
 
 def validate_license_state():
@@ -35,7 +38,7 @@ def validate_license_state():
         return bool(cached_value)
 
     try:
-        record = SystemIntegrity.objects.filter(is_active=True).order_by('-created_at').first()
+        record = get_active_system_integrity()
         if record is None:
             raise SecurityLicenseException('System is not initialized.')
 
@@ -51,22 +54,22 @@ def validate_license_state():
         verify_signature(str(record.system_id), record.fingerprint, record.signature, public_key_bytes)
         validate_system_clock_state(str(record.system_id), record.fingerprint)
 
-        active_license = ActiveLicense.objects.filter(system_id=record.system_id, is_active=True).order_by('-issued_at').first()
+        active_license = get_active_license(system_id=record.system_id, active_only=True)
         if active_license is None:
             raise SecurityLicenseException('No active license found.')
         if active_license.end_date and timezone.now() >= active_license.end_date:
             raise SecurityLicenseException('License expired.')
 
-        cache.set(_license_cache_key(), True, timeout=7200)
+        cache.set(_license_cache_key(), True, timeout=LICENSE_STATUS_CACHE_TIMEOUT)
         return True
     except (SecurityLicenseException, ValueError, TypeError):
         try:
-            record = SystemIntegrity.objects.filter(is_active=True).order_by('-created_at').first()
+            record = get_active_system_integrity()
             if record is not None:
-                ActiveLicense.objects.filter(system_id=record.system_id, is_active=True).update(is_active=False)
+                deactivate_system_licenses(system_id=record.system_id)
         except Exception:
             pass
-        cache.set(_license_cache_key(), False, timeout=7200)
+        cache.set(_license_cache_key(), False, timeout=LICENSE_STATUS_CACHE_TIMEOUT)
         return False
 
 

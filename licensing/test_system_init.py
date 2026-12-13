@@ -370,3 +370,103 @@ class SystemIntegritySecurityTests(TestCase):
             active = ActiveLicense.objects.get(system_id=system_id)
             assert active.is_active is True
             assert cache.get('licensing:system_status:valid') is True
+
+
+class LicensingSelectorsAndServicesTests(TestCase):
+    def test_selectors_queries_and_status_summary(self):
+        from licensing import selectors
+
+        assert selectors.get_active_system_integrity() is None
+        empty_summary = selectors.get_license_status_summary()
+        assert empty_summary['license_valid'] is False
+        assert empty_summary['trial_available'] is True
+        assert selectors.format_remaining_time(seconds_left=None) == 'غير محدد'
+        assert selectors.format_remaining_time(seconds_left=30) == 'أقل من دقيقة'
+
+        with tempfile.TemporaryDirectory() as tmpdir, patch.dict(os.environ, {'SERVICING_KEY_DIR': tmpdir}):
+            system_id = str(uuid.uuid4())
+            keys = generate_encryption_keypair(force=True)
+            fingerprint = build_server_fingerprint(system_id=system_id)['sha256_fingerprint']
+            signature = sign_system_payload(system_id, fingerprint, keys['private_key'])
+            record = SystemIntegrity.objects.create(
+                system_id=system_id,
+                fingerprint=fingerprint,
+                signature=signature,
+                public_key=keys['public_key'].decode('utf-8'),
+                hardware_identity={},
+                is_active=True,
+            )
+            now = datetime.now(timezone.utc)
+            ActiveLicense.objects.create(
+                system_id=system_id,
+                hwid_hash=fingerprint,
+                license_type='weekly',
+                start_date=now - timedelta(days=1),
+                end_date=now + timedelta(days=3),
+                is_active=True,
+            )
+
+            assert selectors.get_active_system_integrity() == record
+            assert selectors.get_active_license(system_id=system_id) is not None
+            assert selectors.has_used_trial_request(hwid_hash=fingerprint) is False
+
+            summary = selectors.get_license_status_summary(now=now)
+            assert summary['license_valid'] is True
+            assert summary['warning'] is True
+            assert '7 أيام' in summary['warning_message']
+            assert summary['trial_available'] is True
+
+    def test_services_create_request_and_deactivate_and_views(self):
+        from licensing import selectors, services
+
+        with tempfile.TemporaryDirectory() as tmpdir, patch.dict(os.environ, {'SERVICING_KEY_DIR': tmpdir}):
+            system_id = str(uuid.uuid4())
+            keys = generate_encryption_keypair(force=True)
+            fingerprint = build_server_fingerprint(system_id=system_id)['sha256_fingerprint']
+            signature = sign_system_payload(system_id, fingerprint, keys['private_key'])
+            record = SystemIntegrity.objects.create(
+                system_id=system_id,
+                fingerprint=fingerprint,
+                signature=signature,
+                public_key=keys['public_key'].decode('utf-8'),
+                hardware_identity={},
+                is_active=True,
+            )
+
+            bundle, file_name, lic_req = services.create_license_request_bundle(
+                record=record,
+                request_type=LicenseRequest.LICENSE_TRIAL,
+                organization_name='Hospital A',
+            )
+            assert file_name == f'servicing_licreq_{system_id}_trial.licreq'
+            assert bundle['format'] in {'plain_json', 'vendor_encrypted'}
+            assert lic_req.is_trial_used is True
+            assert selectors.has_used_trial_request(hwid_hash=fingerprint) is True
+
+            user = __import__('django.contrib.auth', fromlist=['get_user_model']).get_user_model().objects.create_superuser(
+                'licadmin',
+                'licadmin@example.com',
+                'StrongPass123!',
+            )
+            client = Client()
+            client.force_login(user)
+
+            status_resp = client.get('/licensing/status/')
+            assert status_resp.status_code == 200
+            assert status_resp.context['trial_available'] is False
+
+            req_resp = client.post('/licensing/request/', {'request_type': LicenseRequest.LICENSE_MONTHLY, 'organization_name': 'Hospital A'})
+            assert req_resp.status_code == 200
+            assert 'attachment;' in req_resp['Content-Disposition']
+
+            ActiveLicense.objects.create(
+                system_id=system_id,
+                hwid_hash=fingerprint,
+                license_type='monthly',
+                start_date=datetime.now(timezone.utc) - timedelta(days=1),
+                end_date=datetime.now(timezone.utc) + timedelta(days=10),
+                is_active=True,
+            )
+            updated_count = services.deactivate_system_licenses(system_id=system_id)
+            assert updated_count == 1
+            assert selectors.get_active_license(system_id=system_id, active_only=True) is None
