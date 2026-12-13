@@ -66,6 +66,17 @@ class ApprovalHierarchySettingsTests(TestCase):
             status='awaiting_for_accepenace',
         )
 
+    def test_spare_part_availability_and_store_issue_permissions_are_separate(self):
+        job_title = JobTitle.objects.create(title_name='مسجل توفر القطع')
+        permission = JobTitlePermission.objects.create(
+            job_title=job_title,
+            can_register_spare_part_available=True,
+            can_issue_from_store=False,
+        )
+
+        self.assertTrue(permission.can_register_spare_part_available)
+        self.assertFalse(permission.can_issue_from_store)
+
     def test_role_permission_order_dropdown_receives_configured_levels(self):
         level_one_job, level_one_permission = self.create_job_permission(
             'رئيس قسم الصيانة',

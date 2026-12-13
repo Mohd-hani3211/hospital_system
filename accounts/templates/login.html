@@ -15,8 +15,8 @@
   <meta property="og:description" content="{{ system_settings.organization_name|default:'إدارة طلبات الصيانة وقطع الغيار ومتابعة فرق الصيانة.' }}" />
   <meta property="og:site_name" content="{{ system_settings.organization_name|default:system_settings.system_name|default:'نظام إدارة الصيانة الطبية' }}" />
 
-  <link rel="stylesheet" type="text/css" href="https://fonts.googleapis.com/css?family=Tajawal:300,400,500,700,800|Roboto:300,400,500,700|Material+Icons" />
-  <link rel="stylesheet" href="https://maxcdn.bootstrapcdn.com/font-awesome/latest/css/font-awesome.min.css">
+  <link rel="stylesheet" type="text/css" href="{% static 'vendor/google-fonts/material-icons.css' %}" />
+  <link rel="stylesheet" href="{% static 'vendor/font-awesome/css/font-awesome.min.css' %}">
   <link href="{% static 'css/material-dashboard.min.css' %}?v=2.1.0" rel="stylesheet" />
   <link href="{% static 'css/hospital-theme.css' %}" rel="stylesheet" />
 </head>

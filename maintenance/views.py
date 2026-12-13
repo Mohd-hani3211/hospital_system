@@ -1060,7 +1060,7 @@ def can_show_purchase_available_button(user, spare_request):
     return (
         spare_request
         and spare_request.status == 'waiting_purchase_accepted_parts'
-        and get_permissions(user).can_issue_from_store
+        and get_permissions(user).can_register_spare_part_available
     )
 
 
@@ -2686,7 +2686,7 @@ class SparePartRequestListView(LoginRequiredMixin, ListView):
                 employee_cache=employee_cache,
             ) if part_request.can_take_approval_action else []
             part_request.can_mark_parts_available = (
-                permissions.can_issue_from_store
+                permissions.can_register_spare_part_available
                 and part_request.status == 'waiting_purchase_accepted_parts'
             )
             part_request.can_issue_from_store_action = (
@@ -2994,9 +2994,13 @@ def approve_spare_part_request(request, obj, redirect_to='spare_part_list'):
     action = request.POST.get('action', 'approve')
 
     if action == 'mark_available':
-        if obj.order_kind != 'purchase_requisition' or obj.status != 'waiting_purchase_accepted_parts' or not permissions.can_issue_from_store:
-            messages.error(request, "عذراً، لا تمتلك صلاحية توفير القطع أو الطلب ليس في الحالة المناسبة.")
-            raise PermissionDenied("عذراً، لا تمتلك صلاحية توفير القطع أو الطلب ليس في الحالة المناسبة.")
+        if (
+            obj.order_kind != 'purchase_requisition'
+            or obj.status != 'waiting_purchase_accepted_parts'
+            or not permissions.can_register_spare_part_available
+        ):
+            messages.error(request, "عذراً، لا تمتلك صلاحية تسجيل توفير القطعة أو الطلب ليس في الحالة المناسبة.")
+            raise PermissionDenied("عذراً، لا تمتلك صلاحية تسجيل توفير القطعة أو الطلب ليس في الحالة المناسبة.")
         old_status = obj.status
         with transaction.atomic():
             obj.status = 'bought_available_parts'

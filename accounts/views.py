@@ -582,6 +582,7 @@ def get_employee_role_data(employee):
         'can_approve_maintenance',
         'can_add_maintenance',
         'can_add_spare_parts',
+        'can_register_spare_part_available',
         'can_approve_store_requisition',
         'can_approve_purchase_order',
         'can_issue_from_store',

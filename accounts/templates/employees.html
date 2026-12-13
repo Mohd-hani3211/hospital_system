@@ -85,13 +85,13 @@
                     </div>
                 </div>
                 <div class="row mt-3 d-flex justify-content-between align-items-end text-right" dir="rtl">
-                    <div class="col-12 col-md-8 mb-2" dir="rtl">
-
-                        {% include "partials/applied_filters.html" %}
-                    </div>
                     <div class="d-flex align-items-end mb-2">
                         <button type="submit" class="btn btn-primary btn-sm mb-0 ml-2">تطبيق الفلاتر</button>
                         <a href="{% url 'employees' %}" class="btn btn-secondary btn-sm mb-0">مسح الفلاتر</a>
+                    </div>
+                    <div class="col-12 col-md-8 mb-2 " dir="rtl">
+
+                        {% include "partials/applied_filters.html" %}
                     </div>
                 </div>
             </form>
@@ -100,13 +100,13 @@
     </div>
 </div>
 
-<div class="card">
-    <div class="card-header card-header-icon card-header-primary">
-        <div class="card-icon icon">
+<div class="card text-right">
+    <div class="card-header card-header-icon card-header-primary ">
+        <div class="card-icon icon float-right">
             <i class="material-icons">assignment</i>
         </div>
         {% if can_add_employees %}
-            <div class="float-right">
+            <div class="float-left">
                 <a href="{% url 'add_employee' %}" class="btn btn-sm btn-primary btn-round" style="margin-top: -10px;">
                     <i class="material-icons">add</i>
                 </a>
@@ -122,7 +122,7 @@
                         <th class="d-none d-sm-table-cell">ID</th>
                         <th class="text-center">الاسم</th>
                         <th class="text-center">المنصب</th>
-                        <th class="text-center">القسم</th>
+                        {% comment %} <th class="text-center">القسم </th> {% endcomment %}
                         <th class="text-center d-none d-sm-table-cell">حالة الحساب</th>
                     </tr>
                 </thead>
@@ -131,8 +131,8 @@
                         <tr class="clickable-row" data-href="{% url 'employee_detail' employee.id %}">
                             <td class="d-none d-sm-table-cell">{{ employee.id }}</td>
                             <td class="text-center">{{ employee.get_full_name }}</td>
-                            <td class="text-center">{{ employee.profile.job_title.title_name|default:"بدون مسمى وظيفي" }}</td>
-                            <td class="text-center">{{ employee.profile.managing_department.name|default:"غير محدد" }}</td>
+                            <td class="text-center">{{ employee.profile.job_title.title_name|default:"بدون مسمى وظيفي" }} {% if employee.profile.specialty.name %} ({{employee.profile.specialty.name}}) {%  elif employee.profile.managing_department  %} ({{ employee.profile.managing_department.name}}) {% endif %} </td>
+                            {% comment %} <td class="text-center">{{ employee.profile.managing_department.name|default:"غير محدد" }}</td> {% endcomment %}
                             <td class="text-center d-none d-sm-table-cell">
                                 {% if employee.is_active %}
                                     <span class="badge badge-success">نشط</span>

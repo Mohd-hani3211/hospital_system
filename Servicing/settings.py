@@ -39,7 +39,7 @@ ALLOWED_HOSTS = [
     if host.strip()
 ]
 if not IS_PRODUCTION and not ALLOWED_HOSTS:
-    ALLOWED_HOSTS = []
+    ALLOWED_HOSTS = ['localhost', '127.0.0.1', '[::1]', 'testserver']
 
 
 # Application definition
@@ -52,6 +52,7 @@ INSTALLED_APPS = [
     'django.contrib.messages',
     'django.contrib.staticfiles',
     'accounts',
+    'licensing',
     'hospital_units',
     'maintenance',
 ]
@@ -64,6 +65,7 @@ MIDDLEWARE = [
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
+    'licensing.middleware.LicenseCheckMiddleware',
     "whitenoise.middleware.WhiteNoiseMiddleware",
 ]
 
@@ -159,6 +161,22 @@ MEDIA_ROOT = BASE_DIR / 'media'
 
 BACKUP_ROOT = BASE_DIR / 'backups'
 SYSTEM_VERSION = os.environ.get('SYSTEM_VERSION', '1.0')
+
+DEVELOPER_PUBLIC_KEY = os.environ.get('DEVELOPER_PUBLIC_KEY', '')
+DEVELOPER_PRIVATE_KEY = os.environ.get('DEVELOPER_PRIVATE_KEY', '')
+DEVELOPER_SUPPORT_PHONE = os.environ.get('DEVELOPER_SUPPORT_PHONE', '+966500000000')
+DEVELOPER_SUPPORT_EMAIL = os.environ.get('DEVELOPER_SUPPORT_EMAIL', 'support@example.com')
+DEVELOPER_SUPPORT_WHATSAPP = os.environ.get('DEVELOPER_SUPPORT_WHATSAPP', 'https://wa.me/966500000000')
+
+if not DEVELOPER_PUBLIC_KEY:
+    default_vendor_key = BASE_DIR / '.secure' / 'developer' / 'developer_public_key.pem'
+    if default_vendor_key.exists():
+        DEVELOPER_PUBLIC_KEY = default_vendor_key.read_text(encoding='utf-8')
+
+if not DEVELOPER_PRIVATE_KEY:
+    default_private_key = BASE_DIR / '.secure' / 'developer' / 'developer_private_key.pem'
+    if default_private_key.exists():
+        DEVELOPER_PRIVATE_KEY = default_private_key.read_text(encoding='utf-8')
 
 # Default primary key field type
 # https://docs.djangoproject.com/en/4.2/ref/settings/#default-auto-field

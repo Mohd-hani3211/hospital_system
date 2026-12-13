@@ -37,7 +37,7 @@
     }
 </style>
 
-<div class="container-fluid py-4" dir="rtl">
+<div class="container-fluid py-4 text-right" dir="rtl">
     <form method="POST" id="permissions-form">
         {% csrf_token %}
 
@@ -45,7 +45,7 @@
             <div class="alert alert-danger">{{ form.non_field_errors }}</div>
         {% endif %}
 
-        <div class="card shadow-sm border-0 mb-4">
+        <div class="card shadow-sm border-0 mb-4 text-right">
             <div class="card-header bg-white border-bottom p-3">
                 <h5 class="mb-0 font-weight-bold">
                     <i class="material-icons align-middle text-primary ml-1">tune</i>
@@ -344,7 +344,7 @@
             <div class="card-body p-4">
                 <div class="row mb-3">
                     {% for field in form %}
-                        {% if field.name == 'can_add_spare_parts' or field.name == 'can_edit_delete_pending_parts' or field.name == 'can_issue_from_store' or field.name == 'can_confirm_issuance' %}
+                        {% if field.name == 'can_add_spare_parts' or field.name == 'can_register_spare_part_available' or field.name == 'can_edit_delete_pending_parts' or field.name == 'can_issue_from_store' or field.name == 'can_confirm_issuance' %}
                             <div class="col-md-6 mb-3">
                                 <div class="form-check text-right">
                                     <label class="form-check-label" for="{{ field.id_for_label }}">
@@ -495,9 +495,9 @@
             </div>
         </div>
 
-        <div class="text-left">
-            <a href="{% url 'roles' %}" class="btn btn-secondary">إلغاء</a>
+        <div class="text-right">
             <button type="submit" class="btn btn-success"><i class="material-icons align-middle ml-1">save</i> حفظ الاسم والصلاحيات</button>
+            <a href="{% url 'roles' %}" class="btn btn-secondary">إلغاء</a>
         </div>
     </form>
 </div>

@@ -518,6 +518,13 @@
                                 </div>
                             </div>
                             <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center" style="gap: 10px;">
+                                <div class="d-flex flex-column flex-sm-row" style="gap: 8px;">
+                                    <a href="{% url 'request_list' %}" class="btn btn-secondary mb-0">مسح الفلاتر</a>
+                                    <button type="submit" class="btn btn-primary mb-0">
+                                        <i class="material-icons align-middle ml-1">search</i>
+                                        تطبيق الفلاتر
+                                    </button>
+                                </div>
                                 <div class="d-flex flex-wrap" style="gap: 8px;">
                                     {% for active_filter in active_filters %}
                                         <a class="active-filter-chip" href="{% if active_filter.remove_query %}?{{ active_filter.remove_query }}{% else %}{% url 'request_list' %}{% endif %}">
@@ -526,13 +533,6 @@
                                     {% empty %}
                                         <span class="text-muted small">لا توجد فلاتر مفعلة حالياً.</span>
                                     {% endfor %}
-                                </div>
-                                <div class="d-flex flex-column flex-sm-row" style="gap: 8px;">
-                                    <a href="{% url 'request_list' %}" class="btn btn-secondary mb-0">مسح الفلاتر</a>
-                                    <button type="submit" class="btn btn-primary mb-0">
-                                        <i class="material-icons align-middle ml-1">search</i>
-                                        تطبيق الفلاتر
-                                    </button>
                                 </div>
                             </div>
                         </form>

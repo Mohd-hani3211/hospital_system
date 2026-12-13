@@ -5,6 +5,7 @@ from django.db import transaction
 from accounts.models import JobTitle, JobTitlePermission, Profile
 
 
+
 class Command(BaseCommand):
     help = "Create or repair the default system administrator user."
 

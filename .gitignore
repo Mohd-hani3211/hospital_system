@@ -8,3 +8,8 @@ __pycache__/
 *.sqlite3
 .vscode/
 .idea/
+.secure/
+.gitkeep/
+.venv/
+developer_generator.py
+servicing_licenses.db

@@ -1,0 +1,107 @@
+{% extends "base.html" %}
+
+{% block title %}
+<span class="title">تفعيل الترخيص</span>
+{% endblock title %}
+
+{% block content %}
+<div class="container-fluid" dir="rtl">
+  <div class="card border-0 shadow-lg rounded-4 overflow-hidden" style="background: linear-gradient(135deg, rgba(16,185,129,0.04), rgba(59,130,246,0.04)); border: 1px solid rgba(148,163,184,0.2);">
+    <div class="card-body p-0">
+      <div class="p-4 p-lg-5 border-bottom" style="background: linear-gradient(135deg, #0b132b 0%, #0f766e 100%); color: #fff;">
+        <div class="d-flex justify-content-between align-items-center flex-wrap gap-3">
+          <div>
+            <div class="d-inline-flex align-items-center gap-2 px-3 py-2 rounded-pill mb-3" style="background: rgba(255,255,255,0.12); backdrop-filter: blur(10px);">
+              <i class="material-icons" style="font-size: 18px;">cloud_upload</i>
+              <span class="small font-weight-bold">تفعيل الترخيص</span>
+            </div>
+            <h3 class="mb-1 font-weight-bold">رفع ملف التفعيل</h3>
+            <p class="mb-0 text-white-50">قم بإرفاق ملف الترخيص المخصص من الجهة المطورة ليتم تسجيله في النظام.</p>
+          </div>
+          <span class="badge badge-light text-success px-4 py-3 rounded-pill shadow-sm" style="font-size: 0.9rem;">
+            <i class="material-icons" style="font-size: 16px; vertical-align: middle; margin-left: 6px;">verified</i>
+            Activation
+          </span>
+        </div>
+      </div>
+
+      <div class="p-4 p-lg-5">
+        <div class="row align-items-stretch">
+          <div class="col-lg-5 mb-4">
+            <div class="card h-100 border-0 shadow-sm" style="background: rgba(248,250,252,0.95); border-radius: 22px;">
+              <div class="card-body p-4">
+                <h5 class="font-weight-bold mb-4">إرشادات التفعيل</h5>
+
+                <div class="d-grid gap-3">
+                  <div class="d-flex align-items-start gap-3 p-3 rounded-3 border" style="background: rgba(15,118,110,0.02);">
+                    <div class="rounded-circle d-flex align-items-center justify-content-center" style="width: 36px; height: 36px; background: rgba(15,118,110,0.12); color: #0f766e;">
+                      <i class="material-icons" style="font-size: 18px;">check</i>
+                    </div>
+                    <div>
+                      <strong>نوع الملف</strong>
+                      <div class="text-muted small">يرجى رفع ملف الترخيص بصيغة <span class="font-weight-bold">.lic</span></div>
+                    </div>
+                  </div>
+
+                  <div class="d-flex align-items-start gap-3 p-3 rounded-3 border" style="background: rgba(59,130,246,0.02);">
+                    <div class="rounded-circle d-flex align-items-center justify-content-center" style="width: 36px; height: 36px; background: rgba(59,130,246,0.12); color: #2563eb;">
+                      <i class="material-icons" style="font-size: 18px;">lock</i>
+                    </div>
+                    <div>
+                      <strong>الأمان</strong>
+                      <div class="text-muted small">يتم التحقق من التوقيع الرقمي قبل تفعيل النظام.</div>
+                    </div>
+                  </div>
+
+                  <div class="d-flex align-items-start gap-3 p-3 rounded-3 border" style="background: rgba(16,185,129,0.02);">
+                    <div class="rounded-circle d-flex align-items-center justify-content-center" style="width: 36px; height: 36px; background: rgba(16,185,129,0.12); color: #059669;">
+                      <i class="material-icons" style="font-size: 18px;">schedule</i>
+                    </div>
+                    <div>
+                      <strong>المدة</strong>
+                      <div class="text-muted small">بعد التفعيل سيتم عرض تاريخ انتهاء الترخيص داخل النظام.</div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="col-lg-7 mb-4">
+            <div class="card h-100 border-0 shadow-sm" style="background: rgba(255,255,255,0.96); border-radius: 22px;">
+              <div class="card-body p-4">
+                <h5 class="font-weight-bold mb-4">إرفاق ملف الترخيص</h5>
+
+                <form method="post" enctype="multipart/form-data">
+                  {% csrf_token %}
+                  <div class="form-group">
+                    <label for="license_file" class="font-weight-bold text-dark mb-2">اختر الملف</label>
+                    <div class="border border-dashed rounded-4 p-4 text-center" style="background: rgba(248,250,252,0.9); border-color: rgba(148,163,184,0.5)!important;">
+                      <input id="license_file" name="license_file" type="file" class="form-control-file w-100" accept=".lic" required style="max-width: 100%;">
+                    </div>
+                  </div>
+
+                  <div class="d-flex justify-content-between align-items-center flex-wrap gap-3 mt-4">
+                    <small class="text-muted">الدعم: ملف ترخيص موثَّق بصيغة .lic</small>
+                    <button type="submit" class="btn btn-success btn-round px-4 py-2 shadow-sm">
+                      <i class="material-icons" style="font-size: 18px; vertical-align: middle; margin-left: 6px;">upload_file</i>
+                      إرسال الملف
+                    </button>
+                  </div>
+                </form>
+
+                {% if received_payload %}
+                  <div class="mt-4">
+                    <h5 class="font-weight-bold">البيانات المستلمة</h5>
+                    <pre class="bg-light p-3 rounded-3 mb-0" style="white-space: pre-wrap; direction: ltr; text-align: left; border-radius: 16px; font-size: 0.8rem;">{{ received_payload|pprint }}</pre>
+                  </div>
+                {% endif %}
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock content %}

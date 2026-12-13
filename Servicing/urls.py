@@ -27,6 +27,7 @@ urlpatterns = [
     path('notifications/<int:pk>/read/', maintenance_views.mark_notification_as_read, name='mark_notification_as_read'),
     path('notifications/read-all/', maintenance_views.mark_all_notifications_as_read, name='mark_all_notifications_as_read'),
     path('notifications/<int:pk>/go/', maintenance_views.notification_redirect, name='notification_redirect'),
+    path('licensing/', include('licensing.urls')),
     path('', include('accounts.urls')),
     path('hospital_units/', include('hospital_units.urls')),
     path('maintenance/', include('maintenance.urls')),

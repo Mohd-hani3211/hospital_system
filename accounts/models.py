@@ -116,6 +116,7 @@ class JobTitlePermission(models.Model):
     can_view_dashboard = models.BooleanField(default=False, verbose_name="عرض لوحة التحكم والتحليلات")
 
     can_add_spare_parts = models.BooleanField(default=False, verbose_name="إضافة طلب قطع غيار")
+    can_register_spare_part_available = models.BooleanField(default=False, verbose_name="تسجيل توفر القطعة")
     can_edit_delete_pending_parts = models.BooleanField(default=False, verbose_name="تعديل/حذف طلب قطع غيار (Pending)")
     can_approve_store_requisition = models.BooleanField(default=False, verbose_name="تعميد طلب صرف مخزني")
     store_approval_order = models.PositiveSmallIntegerField(

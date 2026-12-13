@@ -235,6 +235,7 @@ class JobTitlePermissionForm(forms.ModelForm):
             'can_view_all_departments': forms.CheckboxInput(attrs={'class': 'form-check-input'}),
             'can_view_dashboard': forms.CheckboxInput(attrs={'class': 'form-check-input'}),
             'can_add_spare_parts': forms.CheckboxInput(attrs={'class': 'form-check-input'}),
+            'can_register_spare_part_available': forms.CheckboxInput(attrs={'class': 'form-check-input'}),
             'can_edit_delete_pending_parts': forms.CheckboxInput(attrs={'class': 'form-check-input'}),
             'can_approve_store_requisition': forms.CheckboxInput(attrs={'class': 'form-check-input'}),
             'store_approval_order': forms.Select(attrs={'class': 'form-control', 'id': 'id_store_approval_order'}),

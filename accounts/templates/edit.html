@@ -7,8 +7,8 @@
 
 
 {% block content %}
-<div class="card">
-    <div class="card-header card-header-primary"><h4 class="card-title"> {{ title|default:"تعديل" }} </h4></div>
+<div class="card text-right col-7">
+    <div class="card-header  "><h4 class="card-title"> {{ title|default:"تعديل" }} </h4></div>
     <div class="card-body">
         <form method="POST">
             {% csrf_token %}

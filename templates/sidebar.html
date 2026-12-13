@@ -97,7 +97,7 @@
         </li>
       {% endif %}
 
-      {% if role_perms.can_add_maintenance or role_perms.can_approve_maintenance or role_perms.can_add_spare_parts or role_perms.can_edit_delete_pending_parts or role_perms.can_approve_store_requisition or role_perms.can_approve_purchase_order or role_perms.can_issue_from_store or role_perms.can_confirm_issuance or role_perms.can_add_achievement_report or role_perms.can_approve_achievement_report %}
+      {% if role_perms.can_add_maintenance or role_perms.can_approve_maintenance or role_perms.can_add_spare_parts or role_perms.can_register_spare_part_available or role_perms.can_edit_delete_pending_parts or role_perms.can_approve_store_requisition or role_perms.can_approve_purchase_order or role_perms.can_issue_from_store or role_perms.can_confirm_issuance or role_perms.can_add_achievement_report or role_perms.can_approve_achievement_report %}
         <li class="hospital-nav-section">
           <span>إدارة الصيانة</span>
         </li>
@@ -123,7 +123,7 @@
           </a>
         </li>
 
-        {% if role_perms.can_add_spare_parts or role_perms.can_edit_delete_pending_parts or role_perms.can_approve_store_requisition or role_perms.can_approve_purchase_order or role_perms.can_issue_from_store or role_perms.can_confirm_issuance %}
+        {% if role_perms.can_add_spare_parts or role_perms.can_register_spare_part_available or role_perms.can_edit_delete_pending_parts or role_perms.can_approve_store_requisition or role_perms.can_approve_purchase_order or role_perms.can_issue_from_store or role_perms.can_confirm_issuance %}
           <li class="nav-item {% if current_url == 'spare_part_list' or current_url == 'spare_part_details' or current_url == 'spare_part_update' %}active{% endif %}">
             <a class="nav-link" href="{% url 'spare_part_list' %}">
               <i class="material-icons">inventory_2</i>
@@ -144,7 +144,7 @@
           </a>
         </li>
 
-        {% if role_perms.can_add_spare_parts or role_perms.can_edit_delete_pending_parts or role_perms.can_approve_store_requisition or role_perms.can_approve_purchase_order or role_perms.can_issue_from_store or role_perms.can_confirm_issuance %}
+        {% if role_perms.can_add_spare_parts or role_perms.can_register_spare_part_available or role_perms.can_edit_delete_pending_parts or role_perms.can_approve_store_requisition or role_perms.can_approve_purchase_order or role_perms.can_issue_from_store or role_perms.can_confirm_issuance %}
           <li class="nav-item {% if current_url == 'spare_part_history' %}active{% endif %}">
             <a class="nav-link" href="{% url 'spare_part_history' %}">
               <i class="material-icons">manage_history</i>
@@ -233,6 +233,13 @@
           </div>
         </li>
       {% endif %}
+
+      <li class="nav-item {% if current_url == 'licensing_status' or current_url == 'licensing_request' or current_url == 'licensing_activate' %}active{% endif %}">
+        <a class="nav-link" href="{% url 'licensing_status' %}">
+          <i class="material-icons">verified_user</i>
+          <p>ترخيص النظام</p>
+        </a>
+      </li>
 
       {% if can_manage_system_setup or role_perms.can_view_audit_log or role_perms.can_view_audit_logs or role_perms.can_manage_backups or role_perms.can_manage_system_settings %}
         <li class="nav-item">

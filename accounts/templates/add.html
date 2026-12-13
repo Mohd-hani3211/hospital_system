@@ -1,4 +1,4 @@
-{% extends "base.html" %}
+{% comment %} {% extends "base.html" %}
 
 {% block title %}
 
@@ -7,8 +7,8 @@
 {% endblock title %}
 
 {% block content %}
-<div class="card">
-    <div class="card-header card-header-primary"><h4 class="card-title">{{ title|default:"اضافة" }} </h4></div>
+<div class="card text-right col-7">
+    <div class="card-header "><h4 class="card-title">{{ title|default:"اضافة" }} </h4></div>
     <div class="card-body">
         <form method="POST">
             {% csrf_token %}
@@ -50,4 +50,66 @@ document.addEventListener("DOMContentLoaded", function() {
 </script>
 
     
+{% endblock %} {% endcomment %}
+
+
+{% extends "base.html" %}
+
+{% block title %}
+<span class="title"> {{ title }} </span>
+{% endblock title %}
+
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-12 col-md-10 col-lg-8">
+        <div class="card text-right">
+            <div class="card-header">
+                <h4 class="card-title">{{ title|default:"اضافة" }}</h4>
+            </div>
+            <div class="card-body">
+                <form method="POST">
+                    {% csrf_token %}
+                    
+                    <div class="row">
+                        {% for field in form %}
+                        <div class="{% if form.fields|length == 1 %}col-12{% else %}col-12 col-md-6{% endif %} mb-3">
+                            <label class="form-label font-weight-bold">{{ field.label }}</label>
+                            {{ field }}
+                            {% if field.errors %}
+                            <small class="text-danger d-block mt-1">{{ field.errors.0 }}</small>
+                            {% endif %}
+                        </div>
+                        {% endfor %}
+                    </div>
+
+                    <div class="text-center mt-3">
+                        <button type="submit" class="btn btn-primary px-4">حفظ</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+document.addEventListener("DOMContentLoaded", function() {
+    // تنسيق جميع حقول النموذج تلقائياً لتأخذ شكل وأبعاد Bootstrap المناسبة
+    const inputs = document.querySelectorAll('input:not([type="checkbox"]):not([type="radio"]):not([type="submit"]):not([type="hidden"]), select, textarea');
+    inputs.forEach(function(input) {
+        input.classList.add('form-control');
+    });
+
+    console.log("add NR maintenance modal");
+    {% if request.user.profile.managing_department %}
+        console.log("Managing Department ID: {{ request.user.profile.managing_department.id }}");
+        var depId = "{{ request.user.profile.managing_department.id }}";
+        $('#department-field').val(depId).trigger('change');
+        $('#department-field').attr('disabled', true);
+
+    {% elif not request.user.profile.managing_department and effective_permissions.is_department_manager %}
+        $('#department-field').attr('disabled', true);
+
+    {% endif %}
+});
+</script>
 {% endblock %}
