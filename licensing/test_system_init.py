@@ -1,8 +1,11 @@
 import base64
 import json
+import os
+import tempfile
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest.mock import patch
 
 from django.core.cache import cache
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -255,3 +258,115 @@ class SystemIntegritySecurityTests(TestCase):
 
         assert verified['system_id'] == system_id
         assert verified['server_fingerprint'] if 'server_fingerprint' in verified else True
+
+    def test_server_fingerprint_is_host_agnostic_across_container_changes(self):
+        with patch('licensing.system_init.socket.gethostname', return_value='container-a'):
+            fp_a = build_server_fingerprint('same-system-id')
+        with patch('licensing.system_init.socket.gethostname', return_value='container-b'):
+            fp_b = build_server_fingerprint('same-system-id')
+        assert fp_a['sha256_fingerprint'] == fp_b['sha256_fingerprint']
+
+    def test_verify_system_integrity_and_middleware_ignore_legacy_hardware_fingerprint(self):
+        from licensing.middleware import validate_license_state
+        from licensing.system_init import verify_system_integrity
+
+        with tempfile.TemporaryDirectory() as tmpdir, patch.dict(os.environ, {'SERVICING_KEY_DIR': tmpdir}):
+            system_id = str(uuid.uuid4())
+            keys = generate_encryption_keypair(force=True)
+            legacy_hw_fingerprint = 'legacy-container-fingerprint-hash'
+            signature = sign_system_payload(system_id, legacy_hw_fingerprint, keys['private_key'])
+            record = SystemIntegrity.objects.create(
+                system_id=system_id,
+                fingerprint=legacy_hw_fingerprint,
+                signature=signature,
+                public_key=keys['public_key'].decode('utf-8'),
+                hardware_identity={'fallback': 'old-container-id'},
+                is_active=True,
+            )
+            ActiveLicense.objects.create(
+                system_id=system_id,
+                hwid_hash=legacy_hw_fingerprint,
+                license_type='monthly',
+                start_date=datetime.now(timezone.utc) - timedelta(days=1),
+                end_date=datetime.now(timezone.utc) + timedelta(days=30),
+                is_active=True,
+            )
+
+            assert verify_system_integrity() is True
+            cache.delete('licensing:system_status:valid')
+            assert validate_license_state() is True
+
+            # Tampering with signature must still fail and deactivate license
+            record.signature = base64.b64encode(b'tampered-signature').decode('ascii')
+            record.save(update_fields=['signature'])
+            cache.delete('licensing:system_status:valid')
+            assert validate_license_state() is False
+            assert ActiveLicense.objects.filter(system_id=system_id, is_active=True).exists() is False
+
+    def test_verify_system_integrity_rejects_public_key_mismatch(self):
+        from licensing.system_init import verify_system_integrity
+
+        with tempfile.TemporaryDirectory() as tmpdir, patch.dict(os.environ, {'SERVICING_KEY_DIR': tmpdir}):
+            system_id = str(uuid.uuid4())
+            keys = generate_encryption_keypair(force=True)
+            fingerprint = build_server_fingerprint(system_id=system_id)['sha256_fingerprint']
+            signature = sign_system_payload(system_id, fingerprint, keys['private_key'])
+            SystemIntegrity.objects.create(
+                system_id=system_id,
+                fingerprint=fingerprint,
+                signature=signature,
+                public_key='-----BEGIN PUBLIC KEY-----\nMISMATCH\n-----END PUBLIC KEY-----',
+                hardware_identity={},
+                is_active=True,
+            )
+
+            try:
+                verify_system_integrity()
+                raise AssertionError('Expected SecurityLicenseException for public key mismatch')
+            except SecurityLicenseException:
+                pass
+
+    @override_settings(DEVELOPER_PUBLIC_KEY='')
+    def test_license_activation_allows_different_hwid_hash_for_matching_system_id(self):
+        with tempfile.TemporaryDirectory() as tmpdir, patch.dict(os.environ, {'SERVICING_KEY_DIR': tmpdir}):
+            system_id = str(uuid.uuid4())
+            keys = generate_encryption_keypair(force=True)
+            fingerprint = build_server_fingerprint(system_id=system_id)['sha256_fingerprint']
+            signature = sign_system_payload(system_id, fingerprint, keys['private_key'])
+            SystemIntegrity.objects.create(
+                system_id=system_id,
+                fingerprint=fingerprint,
+                signature=signature,
+                public_key=keys['public_key'].decode('utf-8'),
+                hardware_identity={},
+                is_active=True,
+            )
+
+            generated = self._build_valid_license_payload(
+                system_id=system_id,
+                hwid_hash='old-container-hwid-hash',
+            )
+            file_payload = SimpleUploadedFile(
+                'cross-container.lic',
+                json.dumps(generated['signed'], ensure_ascii=False).encode('utf-8'),
+                content_type='application/json',
+            )
+            user = __import__('django.contrib.auth', fromlist=['get_user_model']).get_user_model().objects.create_superuser(
+                'containeruser',
+                'container@example.com',
+                'StrongPass123!',
+            )
+            client = Client()
+            client.force_login(user)
+            cache.set('licensing:system_status:valid', False, timeout=7200)
+
+            with override_settings(
+                DEVELOPER_PUBLIC_KEY=generated['developer_public_key'],
+                DEVELOPER_PRIVATE_KEY=generated['developer_private_key'],
+            ):
+                response = client.post('/licensing/activate/', {'license_file': file_payload}, follow=True)
+
+            assert response.status_code == 200
+            active = ActiveLicense.objects.get(system_id=system_id)
+            assert active.is_active is True
+            assert cache.get('licensing:system_status:valid') is True

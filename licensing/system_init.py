@@ -254,7 +254,7 @@ def generate_encryption_keypair(force: bool = False) -> Dict[str, Any]:
 
 def build_server_fingerprint(system_id: str | None = None) -> Dict[str, Any]:
     system_id = system_id or generate_system_id()
-    identity = _collect_hardware_identity()
+    identity = {'mode': 'system_id', 'system_id': system_id}
     payload = {
         'system_id': system_id,
         'hardware_identity': identity,
@@ -323,13 +323,6 @@ def verify_system_integrity() -> bool:
         raise SecurityLicenseException('Security keys are missing. Run python manage.py init_system first.')
 
     public_key_bytes = paths['public_key_path'].read_bytes()
-    current_fingerprint = build_server_fingerprint(system_id=str(record.system_id))
-
-    if record.fingerprint != current_fingerprint['sha256_fingerprint']:
-        raise SecurityLicenseException(
-            'Server hardware fingerprint mismatch detected. Startup halted. '
-            'Re-run: python manage.py init_system --force'
-        )
 
     stored_public_key = record.public_key.strip()
     local_public_key = public_key_bytes.decode('utf-8').strip()

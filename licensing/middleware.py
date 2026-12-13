@@ -8,7 +8,6 @@ from django.utils import timezone
 from licensing.models import ActiveLicense, SystemIntegrity
 from licensing.system_init import (
     SecurityLicenseException,
-    build_server_fingerprint,
     get_secure_storage_paths,
     validate_system_clock_state,
     verify_signature,
@@ -43,10 +42,6 @@ def validate_license_state():
         key_paths = get_secure_storage_paths()
         if not key_paths['private_key_path'].exists() or not key_paths['public_key_path'].exists():
             raise SecurityLicenseException('System keys are missing.')
-
-        current_fingerprint = build_server_fingerprint(system_id=str(record.system_id))
-        if record.fingerprint != current_fingerprint['sha256_fingerprint']:
-            raise SecurityLicenseException('Hardware fingerprint mismatch.')
 
         public_key_bytes = key_paths['public_key_path'].read_bytes()
         local_public_key = public_key_bytes.decode('utf-8').strip()

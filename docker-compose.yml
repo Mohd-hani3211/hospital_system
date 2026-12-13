@@ -23,6 +23,7 @@ services:
     volumes:
       - static_volume:/app/staticfiles
       - media_volume:/app/media  
+      - secure_keys_volume:/app/.secure
           # اخذ بصمة الجهاز من الجهاز المضيف
       - /etc/machine-id:/etc/machine-id:ro
 
@@ -46,6 +47,7 @@ services:
     volumes:
       - static_volume:/app/staticfiles
       - media_volume:/app/media
+      - secure_keys_volume:/app/.secure
       # اخذ بصمة الجهاز من الجهاز المضيف
       - /etc/machine-id:/etc/machine-id:ro
     depends_on:
@@ -69,3 +71,4 @@ volumes:
   postgres_data:
   static_volume:
   media_volume:
+  secure_keys_volume:

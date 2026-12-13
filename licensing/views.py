@@ -20,7 +20,6 @@ from accounts.permissions import require_system_setup_permission
 from licensing.models import ActiveLicense, LicenseRequest, SystemIntegrity
 from licensing.system_init import (
     SecurityLicenseException,
-    build_server_fingerprint,
     generate_encryption_keypair,
     get_secure_storage_paths,
     sign_system_payload,
@@ -45,10 +44,9 @@ def _build_request_payload(request_type, organization_name=''):
     if record is None:
         raise ValueError('لا يوجد سجل نظام نشط لاستحداث طلب الترخيص.')
 
-    fingerprint_data = build_server_fingerprint(system_id=str(record.system_id))
     request_payload = {
         'system_id': str(record.system_id),
-        'server_fingerprint': fingerprint_data['sha256_fingerprint'],
+        'server_fingerprint': record.fingerprint,
         'license_type': request_type,
         'requested_at': datetime.now(dt_timezone.utc).isoformat(),
         'server_public_key': _get_public_key_pem().strip(),
@@ -187,7 +185,7 @@ def license_status_view(request):
 
     if record is not None:
         try:
-            validate_system_clock_state(str(record.system_id), build_server_fingerprint(system_id=str(record.system_id))['sha256_fingerprint'])
+            validate_system_clock_state(str(record.system_id), record.fingerprint)
         except SecurityLicenseException:
             active_license = None
             status_valid = False
@@ -215,7 +213,7 @@ def license_status_view(request):
             warning = False
 
     show_trial_hint = not LicenseRequest.objects.filter(
-        hwid_hash=build_server_fingerprint(system_id=str(record.system_id))['sha256_fingerprint'] if record else '',
+        hwid_hash=record.fingerprint if record else '',
         request_type=LicenseRequest.LICENSE_TRIAL,
     ).exists() if record else True
 
@@ -243,7 +241,7 @@ def license_request_view(request):
         messages.error(request, 'لا يوجد سجل نظام رئيسي. قم بتهيئة النظام أولاً.')
         return render(request, 'licensing/request.html', {'record': None, 'page_title': 'طلب ترخيص'})
 
-    hardware_hash = build_server_fingerprint(system_id=str(record.system_id))['sha256_fingerprint']
+    hardware_hash = record.fingerprint
     trial_exists = LicenseRequest.objects.filter(hwid_hash=hardware_hash, request_type=LicenseRequest.LICENSE_TRIAL).exists()
 
     if request.method == 'POST':
@@ -317,14 +315,9 @@ def license_activation_view(request):
                 raise ValueError('لا يوجد سجل نظام نشط لتفعيل الترخيص عليه.')
 
             system_id = str(record.system_id)
-            current_hwid = build_server_fingerprint(system_id=system_id)['sha256_fingerprint']
-            validate_system_clock_state(system_id, current_hwid)
+            validate_system_clock_state(system_id, record.fingerprint)
             if verified_payload.get('system_id') != system_id:
                 raise ValueError('ملف الترخيص غير مطابق لهذا السيرفر.')
-            if verified_payload.get('server_fingerprint') and verified_payload.get('server_fingerprint') != current_hwid:
-                raise ValueError('ملف الترخيص غير مطابق لهوية هذا السيرفر.')
-            if verified_payload.get('hwid_hash') and verified_payload.get('hwid_hash') != current_hwid:
-                raise ValueError('ملف الترخيص غير مطابق لهوية هذا السيرفر.')
 
             start_date = datetime.fromisoformat(verified_payload['start_date'])
             end_date = datetime.fromisoformat(verified_payload['end_date']) if verified_payload.get('end_date') else None
@@ -337,7 +330,7 @@ def license_activation_view(request):
             ActiveLicense.objects.update_or_create(
                 system_id=record.system_id,
                 defaults={
-                    'hwid_hash': current_hwid,
+                    'hwid_hash': record.fingerprint,
                     'license_type': verified_payload.get('license_type', LicenseRequest.LICENSE_MONTHLY),
                     'organization_name': verified_payload.get('organization_name', ''),
                     'start_date': start_date,
