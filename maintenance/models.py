@@ -195,22 +195,33 @@ class SparePartRequest(models.Model):
 
     # it return 1 if all parts are accepted, -1 if all parts are rejected, and 0 if some are accepted and some are rejected
     def is_accepted_all_part_or_some_none(self):
-        parts = self.spare_parts.all()
-
-        if parts.exists() is False:
-            return None
-
-        total_count = parts.count()
-        accepted_count = parts.filter(acceptance__gt=0).exclude(is_rejected=True).count()
-        rejected_count = parts.filter(is_rejected=True).count()
+        prefetched = getattr(self, '_prefetched_objects_cache', None)
+        if prefetched and 'spare_parts' in prefetched:
+            parts = prefetched['spare_parts']
+            total_count = len(parts)
+            if total_count == 0:
+                return None
+            accepted_count = sum(1 for part in parts if part.acceptance > 0 and not part.is_rejected)
+            rejected_count = sum(1 for part in parts if part.is_rejected)
+        else:
+            stats = self.spare_parts.aggregate(
+                total_count=models.Count('id'),
+                accepted_count=models.Count('id', filter=models.Q(acceptance__gt=0, is_rejected=False)),
+                rejected_count=models.Count('id', filter=models.Q(is_rejected=True)),
+            )
+            total_count = stats['total_count'] or 0
+            if total_count == 0:
+                return None
+            accepted_count = stats['accepted_count'] or 0
+            rejected_count = stats['rejected_count'] or 0
 
         # accepted all
         if accepted_count == total_count:
             return True
-        
+
         elif rejected_count == total_count:
             return -1
-        elif accepted_count > 0 and rejected_count > 0 :
+        elif accepted_count > 0 and rejected_count > 0:
             return 0
         else:
             return None

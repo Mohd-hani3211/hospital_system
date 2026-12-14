@@ -1,9 +1,13 @@
+import html
+import re
 from unittest.mock import patch
+from urllib.parse import parse_qs
 
 from django.contrib.auth.models import User
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.db.models.query import QuerySet
+from django.http import QueryDict
 from django.test import TestCase
 from django.urls import reverse
 
@@ -339,3 +343,214 @@ class HospitalUnitsViewsTests(HospitalUnitsTestMixin, TestCase):
             self.assertNotContains(response, 'id="delete-form"')
             self.assertContains(response, 'confirmDelete(this,')
             self.assertContains(response, 'aria-label=')
+
+    def _extract_pagination_queries(self, html_content: str) -> list[dict[str, list[str]]]:
+        hrefs = re.findall(r'<a\s+class="page-link"\s+href="([^"]+)"', html_content)
+        return [parse_qs(html.unescape(href).lstrip('?')) for href in hrefs]
+
+    def test_buildings_list_pagination_and_preserved_filters(self):
+        self.client.force_login(self.viewer)
+        Building.objects.bulk_create([
+            Building(name=f'Match Building {i:02d}', description='Wing')
+            for i in range(1, 29)
+        ] + [
+            Building(name='Other Building 01', description='Side'),
+            Building(name='Other Building 02', description='Side'),
+        ])
+
+        page1 = self.client.get(reverse('buildings'))
+        self.assertEqual(page1.status_code, 200)
+        self.assertTrue(page1.context['is_paginated'])
+        self.assertEqual(page1.context['page_obj'].number, 1)
+        self.assertEqual(page1.context['page_obj'].paginator.num_pages, 2)
+        self.assertEqual(page1.context['page_obj'].paginator.count, 30)
+        self.assertEqual(len(page1.context['buildings']), 25)
+        self.assertFalse(page1.context['has_active_filters'])
+        self.assertEqual(page1.context['filter_query_string'], '')
+        self.assertEqual(self._extract_pagination_queries(page1.content.decode()), [{'page': ['2']}])
+
+        page2 = self.client.get(reverse('buildings'), {'page': 2})
+        self.assertEqual(page2.status_code, 200)
+        self.assertTrue(page2.context['is_paginated'])
+        self.assertEqual(page2.context['page_obj'].number, 2)
+        self.assertEqual(len(page2.context['buildings']), 5)
+        self.assertFalse(page2.context['has_active_filters'])
+        self.assertEqual(self._extract_pagination_queries(page2.content.decode()), [{'page': ['1']}])
+
+        filtered_p1 = self.client.get(reverse('buildings'), {'q': 'Match', 'ordering': '-name'})
+        self.assertEqual(filtered_p1.status_code, 200)
+        self.assertTrue(filtered_p1.context['is_paginated'])
+        self.assertEqual(filtered_p1.context['page_obj'].paginator.count, 28)
+        self.assertEqual(len(filtered_p1.context['buildings']), 25)
+        self.assertEqual(
+            [b.name for b in filtered_p1.context['buildings'][:2]],
+            ['Match Building 28', 'Match Building 27'],
+        )
+        self.assertEqual(
+            dict(QueryDict(filtered_p1.context['filter_query_string'])),
+            {'q': ['Match'], 'ordering': ['-name']},
+        )
+        self.assertEqual(
+            self._extract_pagination_queries(filtered_p1.content.decode()),
+            [{'q': ['Match'], 'ordering': ['-name'], 'page': ['2']}],
+        )
+
+        filtered_p2 = self.client.get(
+            reverse('buildings'),
+            {'q': 'Match', 'ordering': '-name', 'page': 2},
+        )
+        self.assertEqual(filtered_p2.status_code, 200)
+        self.assertTrue(filtered_p2.context['is_paginated'])
+        self.assertEqual(filtered_p2.context['page_obj'].number, 2)
+        self.assertTrue(filtered_p2.context['has_active_filters'])
+        self.assertEqual(
+            [b.name for b in filtered_p2.context['buildings']],
+            ['Match Building 03', 'Match Building 02', 'Match Building 01'],
+        )
+        self.assertEqual(
+            self._extract_pagination_queries(filtered_p2.content.decode()),
+            [{'q': ['Match'], 'ordering': ['-name'], 'page': ['1']}],
+        )
+
+        small_filtered = self.client.get(reverse('buildings'), {'q': 'Other'})
+        self.assertEqual(small_filtered.status_code, 200)
+        self.assertFalse(small_filtered.context['is_paginated'])
+        self.assertEqual(len(small_filtered.context['buildings']), 2)
+
+    def test_floors_list_pagination_and_preserved_filters(self):
+        self.client.force_login(self.viewer)
+        b1 = Building.objects.create(name='Alpha Tower')
+        b2 = Building.objects.create(name='Beta Tower')
+        Floor.objects.bulk_create([
+            Floor(building=b1, name=f'Match Floor {i:02d}', description='Clinical')
+            for i in range(1, 28)
+        ] + [
+            Floor(building=b2, name='Other Floor 01', description='Admin'),
+            Floor(building=b2, name='Other Floor 02', description='Admin'),
+        ])
+
+        page1 = self.client.get(reverse('floors'))
+        self.assertEqual(page1.status_code, 200)
+        self.assertTrue(page1.context['is_paginated'])
+        self.assertEqual(page1.context['page_obj'].number, 1)
+        self.assertEqual(page1.context['page_obj'].paginator.count, 29)
+        self.assertEqual(len(page1.context['floors']), 25)
+        self.assertFalse(page1.context['has_active_filters'])
+
+        page2 = self.client.get(reverse('floors'), {'page': 2})
+        self.assertEqual(page2.status_code, 200)
+        self.assertTrue(page2.context['is_paginated'])
+        self.assertEqual(page2.context['page_obj'].number, 2)
+        self.assertEqual(len(page2.context['floors']), 4)
+
+        filter_params = {'q': 'Match', 'building': str(b1.pk), 'ordering': '-name'}
+        filtered_p1 = self.client.get(reverse('floors'), filter_params)
+        self.assertEqual(filtered_p1.status_code, 200)
+        self.assertTrue(filtered_p1.context['is_paginated'])
+        self.assertEqual(filtered_p1.context['page_obj'].paginator.count, 27)
+        self.assertEqual(len(filtered_p1.context['floors']), 25)
+        self.assertEqual(
+            [f.name for f in filtered_p1.context['floors'][:2]],
+            ['Match Floor 27', 'Match Floor 26'],
+        )
+        self.assertEqual(
+            self._extract_pagination_queries(filtered_p1.content.decode()),
+            [{**{k: [v] for k, v in filter_params.items()}, 'page': ['2']}],
+        )
+
+        filtered_p2 = self.client.get(reverse('floors'), {**filter_params, 'page': 2})
+        self.assertEqual(filtered_p2.status_code, 200)
+        self.assertTrue(filtered_p2.context['is_paginated'])
+        self.assertEqual(filtered_p2.context['page_obj'].number, 2)
+        self.assertTrue(filtered_p2.context['has_active_filters'])
+        self.assertEqual(
+            [f.name for f in filtered_p2.context['floors']],
+            ['Match Floor 02', 'Match Floor 01'],
+        )
+        self.assertEqual(
+            self._extract_pagination_queries(filtered_p2.content.decode()),
+            [{**{k: [v] for k, v in filter_params.items()}, 'page': ['1']}],
+        )
+
+        small_filtered = self.client.get(reverse('floors'), {'building': str(b2.pk)})
+        self.assertEqual(small_filtered.status_code, 200)
+        self.assertFalse(small_filtered.context['is_paginated'])
+        self.assertEqual(len(small_filtered.context['floors']), 2)
+
+    def test_departments_list_pagination_and_preserved_filters(self):
+        self.client.force_login(self.viewer)
+        building = Building.objects.create(name='Main Wing')
+        f1 = Floor.objects.create(building=building, name='Level 1')
+        f2 = Floor.objects.create(building=building, name='Level 2')
+        depts_f1 = Department.objects.bulk_create([
+            Department(floor=f1, name=f'Match Dept {i:02d}')
+            for i in range(1, 28)
+        ])
+        Department.objects.bulk_create([
+            Department(floor=f2, name='Other Dept 01'),
+            Department(floor=f2, name='Other Dept 02'),
+        ])
+
+        mgr_job = JobTitle.objects.create(title_name='Dept Head')
+        JobTitlePermission.objects.create(job_title=mgr_job, is_department_manager=True)
+        mgr_user = User.objects.create_user(username='dept_head', first_name='Nora', last_name='Zaid')
+        mgr_profile = Profile.objects.create(
+            user=mgr_user,
+            job_title=mgr_job,
+            managing_department=depts_f1[0],
+            phone_number='0500000123',
+            employee_id='HEAD-1',
+        )
+
+        page1 = self.client.get(reverse('departments'))
+        self.assertEqual(page1.status_code, 200)
+        self.assertTrue(page1.context['is_paginated'])
+        self.assertEqual(page1.context['page_obj'].number, 1)
+        self.assertEqual(page1.context['page_obj'].paginator.count, 29)
+        self.assertEqual(len(page1.context['departments']), 25)
+        self.assertFalse(page1.context['has_active_filters'])
+
+        page2 = self.client.get(reverse('departments'), {'page': 2})
+        self.assertEqual(page2.status_code, 200)
+        self.assertTrue(page2.context['is_paginated'])
+        self.assertEqual(page2.context['page_obj'].number, 2)
+        self.assertEqual(len(page2.context['departments']), 4)
+
+        filter_params = {
+            'q': 'Match',
+            'building': str(building.pk),
+            'floor': str(f1.pk),
+            'ordering': '-name',
+        }
+        filtered_p1 = self.client.get(reverse('departments'), filter_params)
+        self.assertEqual(filtered_p1.status_code, 200)
+        self.assertTrue(filtered_p1.context['is_paginated'])
+        self.assertEqual(filtered_p1.context['page_obj'].paginator.count, 27)
+        self.assertEqual(len(filtered_p1.context['departments']), 25)
+        self.assertEqual(
+            [d.name for d in filtered_p1.context['departments'][:2]],
+            ['Match Dept 27', 'Match Dept 26'],
+        )
+        self.assertEqual(
+            self._extract_pagination_queries(filtered_p1.content.decode()),
+            [{**{k: [v] for k, v in filter_params.items()}, 'page': ['2']}],
+        )
+
+        filtered_p2 = self.client.get(reverse('departments'), {**filter_params, 'page': 2})
+        self.assertEqual(filtered_p2.status_code, 200)
+        self.assertTrue(filtered_p2.context['is_paginated'])
+        self.assertEqual(filtered_p2.context['page_obj'].number, 2)
+        self.assertTrue(filtered_p2.context['has_active_filters'])
+        self.assertEqual(
+            [d.name for d in filtered_p2.context['departments']],
+            ['Match Dept 02', 'Match Dept 01'],
+        )
+        self.assertEqual(
+            self._extract_pagination_queries(filtered_p2.content.decode()),
+            [{**{k: [v] for k, v in filter_params.items()}, 'page': ['1']}],
+        )
+
+        manager_filtered = self.client.get(reverse('departments'), {'manager': str(mgr_profile.pk)})
+        self.assertEqual(manager_filtered.status_code, 200)
+        self.assertFalse(manager_filtered.context['is_paginated'])
+        self.assertEqual(list(manager_filtered.context['departments']), [depts_f1[0]])

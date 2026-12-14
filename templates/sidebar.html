@@ -22,7 +22,7 @@
     <div class="user">
       <div class="photo">
         
-        {% if request.user.profile.permissions.is_engineer %}
+        {% if role_perms.is_engineer %}
         <img src="{% static 'img/faces/engineer.jpg' %}" alt="صورة المستخدم" />
         {% else %}
         <img src="{% static 'img/faces/manager.jpg' %}" alt="صورة المستخدم" />

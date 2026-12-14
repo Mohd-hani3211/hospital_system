@@ -55,6 +55,7 @@ from .models import (
 )
 from .permissions import (
     SYSTEM_SETUP_PERMISSION,
+    clear_user_permission_cache,
     ensure_at_least_one_system_admin_exists,
     get_user_role_permissions,
     user_can_manage_backups,
@@ -358,6 +359,7 @@ def employee_update(
     request: HttpRequest | None = None,
 ) -> User:
     """Update an employee's User and Profile with system admin guard and audit log."""
+    original_employee = employee
     employee = _lock_user_for_mutation(employee=employee)
     profile = Profile.objects.select_for_update().filter(user=employee).first()
     old_payload = _serialize_employee_payload(user=employee, profile=profile)
@@ -390,6 +392,14 @@ def employee_update(
     profile.phone_number = phone_number
     profile.employee_id = employee_id
     _save_profile_record(profile)
+    if original_employee is not employee and hasattr(original_employee, '_state'):
+        original_employee._state.fields_cache.pop('profile', None)
+    clear_user_permission_cache(original_employee)
+    clear_user_permission_cache(employee)
+    if actor is not None and getattr(actor, 'pk', None) == employee.pk:
+        if actor is not employee and hasattr(actor, '_state'):
+            actor._state.fields_cache.pop('profile', None)
+        clear_user_permission_cache(actor)
 
     record_audit_log(
         user=actor,
@@ -438,6 +448,7 @@ def employee_toggle_active(
     """Toggle an employee's active flag with self/admin guards and audit log."""
     if actor is not None and employee == actor:
         raise ValidationError("لا يمكنك تغيير حالة حسابك من هذه الصفحة.")
+    original_employee = employee
     employee = _lock_user_for_mutation(employee=employee)
     if employee.is_active and user_can_manage_system_setup(employee):
         ensure_at_least_one_system_admin_exists(exclude_user=employee)
@@ -445,6 +456,8 @@ def employee_toggle_active(
     old_data = {'is_active': employee.is_active}
     employee.is_active = not employee.is_active
     employee.save(update_fields=['is_active'])
+    clear_user_permission_cache(original_employee)
+    clear_user_permission_cache(employee)
 
     record_audit_log(
         user=actor,
@@ -501,6 +514,7 @@ def user_permission_overrides_update(
     """Sync per-user grant/deny permission overrides with admin retention guard and audit log."""
     if actor is not None and employee == actor:
         raise ValidationError("لا يمكنك تعديل صلاحيات حسابك من هذه الصفحة.")
+    original_employee = employee
     employee = _lock_user_for_mutation(employee=employee)
     list(UserPermissionOverride.objects.select_for_update().filter(user=employee).order_by('pk'))
 
@@ -550,6 +564,8 @@ def user_permission_overrides_update(
             created = UserPermissionOverride.objects.bulk_create(to_create)
     except IntegrityError as exc:
         raise ValidationError("حدث تعارض أثناء تحديث الصلاحيات الخاصة. يرجى المحاولة مرة أخرى.") from exc
+    clear_user_permission_cache(original_employee)
+    clear_user_permission_cache(employee)
     new_data = list(
         UserPermissionOverride.objects.filter(user=employee).values('permission_name', 'action')
     )
@@ -796,6 +812,9 @@ def job_title_permissions_update(
         description=f"تم تعديل صلاحيات المسمى الوظيفي {job_title.title_name}",
         request=request,
     )
+    clear_user_permission_cache(actor)
+    if request is not None and getattr(request, 'user', None) is not None:
+        clear_user_permission_cache(request.user)
     return permissions
 
 

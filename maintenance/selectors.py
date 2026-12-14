@@ -4,9 +4,12 @@ from collections.abc import Iterable
 from datetime import date, datetime, timedelta
 from typing import Any
 
+from django.conf import settings
 from django.contrib.auth.models import AbstractBaseUser, AnonymousUser
+from django.core.cache import cache
 from django.core.exceptions import PermissionDenied
-from django.db.models import Case, IntegerField, Q, QuerySet, Value, When
+from django.db.models import Case, IntegerField, Prefetch, Q, QuerySet, Value, When
+from django.db.utils import DatabaseError, OperationalError, ProgrammingError
 from django.shortcuts import get_object_or_404
 from django.urls import reverse
 from django.utils import timezone
@@ -205,6 +208,115 @@ APPROVAL_MODE_NORMAL = 'normal'
 APPROVAL_MODE_DELEGATED = 'delegated'
 VALID_APPROVAL_MODES = (APPROVAL_MODE_NORMAL, APPROVAL_MODE_DELEGATED)
 
+SIDEBAR_COUNTS_CACHE_TTL = 45
+SIDEBAR_COUNTS_GLOBAL_VERSION_KEY = 'maintenance:sidebar_counts:version'
+SIDEBAR_COUNTS_USER_VERSION_KEY_PREFIX = 'maintenance:sidebar_counts:user_version'
+
+
+def _sidebar_user_version_key(user_id: int) -> str:
+    return f'{SIDEBAR_COUNTS_USER_VERSION_KEY_PREFIX}:{user_id}'
+
+
+def _bump_cache_version(key: str) -> None:
+    if cache.add(key, 2, timeout=None):
+        return
+    try:
+        cache.incr(key)
+    except ValueError:
+        cache.set(key, 2, timeout=None)
+
+
+def invalidate_sidebar_counts(*, user_id: int | None = None) -> None:
+    """Bump sidebar cache version globally or for a single user."""
+    if user_id is None:
+        _bump_cache_version(SIDEBAR_COUNTS_GLOBAL_VERSION_KEY)
+    else:
+        _bump_cache_version(_sidebar_user_version_key(user_id))
+
+
+class _ApprovalLookupContext:
+    """Per-call cache for ApprovalLevel, ApprovalDelegation, and approval override lookups."""
+
+    def __init__(
+        self,
+        *,
+        user: AbstractBaseUser | AnonymousUser | None = None,
+        permissions: JobTitlePermission | None = None,
+    ) -> None:
+        self.user = user
+        self.permissions = (
+            permissions
+            if permissions is not None
+            else (get_permissions(user=user) if user is not None else None)
+        )
+        self.profile = get_profile(user=user) if user is not None else None
+        self.employee_cache: dict[Any, list[str]] = {}
+        self._levels_by_workflow: dict[str, list[ApprovalLevel]] | None = None
+        self._max_order_by_workflow: dict[str, int] | None = None
+        self._delegated_level_ids: set[int] | None = None
+        self._override_pairs: set[tuple[str, str]] | None = None
+
+    def _ensure_levels_loaded(self) -> None:
+        if self._levels_by_workflow is not None:
+            return
+        levels_by_workflow: dict[str, list[ApprovalLevel]] = {}
+        for level in ApprovalLevel.objects.select_related('job_title').order_by('workflow_type', 'order_number'):
+            levels_by_workflow.setdefault(level.workflow_type, []).append(level)
+        self._levels_by_workflow = levels_by_workflow
+        self._max_order_by_workflow = {
+            workflow_type: levels[-1].order_number
+            for workflow_type, levels in levels_by_workflow.items()
+            if levels
+        }
+
+    def get_max_order(self, workflow_type: str) -> int:
+        self._ensure_levels_loaded()
+        return self._max_order_by_workflow.get(workflow_type, 0)
+
+    def get_next_level(self, workflow_type: str, current_order: int) -> ApprovalLevel | None:
+        self._ensure_levels_loaded()
+        for level in self._levels_by_workflow.get(workflow_type, ()):
+            if level.order_number > current_order:
+                return level
+        return None
+
+    def _ensure_delegations_loaded(self) -> None:
+        if self._delegated_level_ids is not None:
+            return
+        job_title = getattr(self.permissions, 'job_title', None)
+        if not job_title:
+            self._delegated_level_ids = set()
+            return
+        self._delegated_level_ids = set(
+            ApprovalDelegation.objects.filter(source_job_title=job_title)
+            .values_list('approval_level_id', flat=True)
+        )
+
+    def _ensure_overrides_loaded(self) -> None:
+        if self._override_pairs is not None:
+            return
+        effective_user = getattr(self.permissions, '_effective_user', None) or self.user
+        if not effective_user or not effective_user.is_authenticated:
+            self._override_pairs = set()
+            return
+        try:
+            self._override_pairs = set(
+                UserPermissionOverride.objects.filter(
+                    user=effective_user,
+                    permission_name__startswith='approval_',
+                ).values_list('permission_name', 'action')
+            )
+        except (DatabaseError, OperationalError, ProgrammingError):
+            self._override_pairs = set()
+
+    def is_delegated_for_level(self, approval_level: ApprovalLevel) -> bool:
+        self._ensure_delegations_loaded()
+        return approval_level.pk in self._delegated_level_ids
+
+    def has_override(self, permission_name: str, action: str) -> bool:
+        self._ensure_overrides_loaded()
+        return (permission_name, action) in self._override_pairs
+
 
 # ---------------------------------------------------------------------------
 # Internal helpers
@@ -236,6 +348,29 @@ def _is_truthy_flag(value: bool | str | None) -> bool:
     if isinstance(value, bool):
         return value
     return str(value or '').strip() in ('1', 'true', 'True')
+
+
+def _aware_day_start(value: date) -> datetime:
+    day_start = datetime.combine(value, datetime.min.time())
+    if settings.USE_TZ and timezone.is_naive(day_start):
+        return timezone.make_aware(day_start, timezone.get_current_timezone())
+    return day_start
+
+
+def _apply_created_date_range_filter(
+    queryset: QuerySet[Any],
+    created_from: str | date | None,
+    created_to: str | date | None,
+) -> QuerySet[Any]:
+    parsed_from = _parse_filter_date(created_from)
+    if parsed_from:
+        queryset = queryset.filter(created_at__gte=_aware_day_start(parsed_from))
+
+    parsed_to = _parse_filter_date(created_to)
+    if parsed_to:
+        queryset = queryset.filter(created_at__lt=_aware_day_start(parsed_to + timedelta(days=1)))
+
+    return queryset
 
 
 def _choice_label(choices: Iterable[tuple[str, str]], value: str) -> str:
@@ -284,15 +419,7 @@ def _apply_common_maintenance_filters(
     if priority in dict(MaintenanceRequest.PRIORITY_CHOICES):
         queryset = queryset.filter(priority=priority)
 
-    parsed_from = _parse_filter_date(created_from)
-    if parsed_from:
-        queryset = queryset.filter(created_at__date__gte=parsed_from)
-
-    parsed_to = _parse_filter_date(created_to)
-    if parsed_to:
-        queryset = queryset.filter(created_at__date__lte=parsed_to)
-
-    return queryset
+    return _apply_created_date_range_filter(queryset, created_from, created_to)
 
 
 def _apply_maintenance_priority_sorting(
@@ -406,15 +533,7 @@ def _apply_common_spare_part_filters(
             | Q(maintenance_request__assigned_technician_id=engineer_id)
         )
 
-    parsed_from = _parse_filter_date(created_from)
-    if parsed_from:
-        queryset = queryset.filter(created_at__date__gte=parsed_from)
-
-    parsed_to = _parse_filter_date(created_to)
-    if parsed_to:
-        queryset = queryset.filter(created_at__date__lte=parsed_to)
-
-    return queryset
+    return _apply_created_date_range_filter(queryset, created_from, created_to)
 
 
 def _build_spare_part_filter_options(
@@ -456,12 +575,23 @@ def _build_spare_part_filter_options(
     }
 
 
-def _attach_approval_progress(*, obj: SparePartRequest | CompleteReport, workflow_type: str) -> None:
+def _attach_approval_progress(
+    *,
+    obj: SparePartRequest | CompleteReport,
+    workflow_type: str,
+    lookup_context: _ApprovalLookupContext | None = None,
+) -> None:
     obj.latest_approval = latest_approval(obj=obj)
-    obj.approval_total = get_workflow_max_order(workflow_type=workflow_type)
+    total = (
+        lookup_context.get_max_order(workflow_type)
+        if lookup_context is not None
+        else get_workflow_max_order(workflow_type=workflow_type)
+    )
+    obj.approval_total = total
     obj.approval_percent = approval_progress_percent(
         current_order=obj.acceptance,
         workflow_type=workflow_type,
+        max_order=total,
     )
 
 
@@ -615,10 +745,14 @@ def maintenance_queryset() -> QuerySet[MaintenanceRequest]:
         'assigned_technician__user',
     ).prefetch_related(
         'spare_parts__spare_parts',
-        'spare_parts__approvals__approver',
-        'spare_parts__approvals__approval_level',
-        'completed_report__approvals__approver',
-        'completed_report__approvals__approval_level',
+        'spare_parts__approvals__approver__profile__job_title',
+        'spare_parts__approvals__approval_level__job_title',
+        'spare_parts__approvals__required_job_title',
+        'spare_parts__approvals__delegated_for_job_title',
+        'completed_report__approvals__approver__profile__job_title',
+        'completed_report__approvals__approval_level__job_title',
+        'completed_report__approvals__required_job_title',
+        'completed_report__approvals__delegated_for_job_title',
     )
 
 
@@ -633,7 +767,14 @@ def spare_part_request_queryset() -> QuerySet[SparePartRequest]:
         'maintenance_request__assigned_technician__user',
         'engineer',
         'engineer__user',
-    ).prefetch_related('spare_parts', 'approvals__approver', 'approvals__approval_level')
+        'rejected_by',
+    ).prefetch_related(
+        'spare_parts',
+        'approvals__approver__profile__job_title',
+        'approvals__approval_level__job_title',
+        'approvals__required_job_title',
+        'approvals__delegated_for_job_title',
+    )
 
 
 def complete_report_queryset() -> QuerySet[CompleteReport]:
@@ -645,7 +786,12 @@ def complete_report_queryset() -> QuerySet[CompleteReport]:
         'maintenance_request__department__floor__building',
         'maintenance_request__assigned_technician',
         'maintenance_request__assigned_technician__user',
-    ).prefetch_related('approvals__approver', 'approvals__approval_level')
+    ).prefetch_related(
+        'approvals__approver__profile__job_title',
+        'approvals__approval_level__job_title',
+        'approvals__required_job_title',
+        'approvals__delegated_for_job_title',
+    )
 
 
 def visible_maintenance_requests(
@@ -808,7 +954,7 @@ def get_visible_complete_report_or_404(
 
 def get_assignable_engineers() -> QuerySet[Profile]:
     """Return engineer profiles that have an assigned specialty."""
-    return Profile.objects.filter(specialty__isnull=False)
+    return Profile.objects.filter(specialty__isnull=False).select_related('user', 'specialty')
 
 
 def get_approval_levels_for_workflow(*, workflow_type: str) -> QuerySet[ApprovalLevel]:
@@ -855,19 +1001,66 @@ def is_workflow_complete(*, current_order: int, workflow_type: str) -> bool:
     return bool(max_order and current_order >= max_order)
 
 
-def approval_progress_percent(*, current_order: int, workflow_type: str) -> int:
+def approval_progress_percent(
+    *,
+    current_order: int,
+    workflow_type: str,
+    max_order: int | None = None,
+) -> int:
     """Return integer approval progress percentage capped at 100."""
-    max_order = get_workflow_max_order(workflow_type=workflow_type)
-    if not max_order:
+    resolved_max_order = (
+        max_order if max_order is not None else get_workflow_max_order(workflow_type=workflow_type)
+    )
+    if not resolved_max_order:
         return 0
-    return min(100, int((current_order / max_order) * 100))
+    return min(100, int((current_order / resolved_max_order) * 100))
 
 
-def compact_employee_names(*, names: list[str], limit: int = 3) -> list[str]:
+def _format_profile_display_name(profile: Profile) -> str:
+    return profile.user.get_full_name() or profile.user.username
+
+
+def compact_employee_names(
+    *,
+    names: Iterable[str] | QuerySet[Profile] | None = None,
+    job_title: JobTitle | None = None,
+    limit: int = 3,
+    cache: dict[Any, list[str]] | None = None,
+) -> list[str]:
     """Compact employee name list beyond limit with an Arabic remainder count."""
-    if len(names) <= limit:
-        return names
-    return [*names[:limit], f"و {len(names) - limit} آخرون"]
+    if job_title is not None:
+        cache_dict = cache if cache is not None else {}
+        cache_key = job_title.pk if limit == 3 else (job_title.pk, limit)
+        if cache_key not in cache_dict:
+            queryset = (
+                Profile.objects.filter(job_title=job_title, user__is_active=True)
+                .select_related('user')
+                .only('id', 'user__id', 'user__first_name', 'user__last_name', 'user__username')
+                .order_by('user__first_name', 'user__last_name', 'user__username')
+            )
+            cache_dict[cache_key] = compact_employee_names(names=queryset, limit=limit)
+        return cache_dict[cache_key]
+
+    if names is None:
+        return []
+
+    if isinstance(names, QuerySet):
+        total_count = names.count()
+        if total_count == 0:
+            return []
+        if limit <= 0:
+            return [f"و {total_count} آخرون"]
+        top_names = [_format_profile_display_name(profile) for profile in names[:limit]]
+        if total_count <= limit:
+            return top_names
+        return [*top_names, f"و {total_count - limit} آخرون"]
+
+    name_list = list(names)
+    if limit <= 0:
+        return [f"و {len(name_list)} آخرون"] if name_list else []
+    if len(name_list) <= limit:
+        return name_list
+    return [*name_list[:limit], f"و {len(name_list) - limit} آخرون"]
 
 
 def get_job_title_employee_names(
@@ -908,18 +1101,28 @@ def build_card_approval_summary(
     current_order: int,
     is_waiting_for_approval: bool,
     employee_cache: dict[int, list[str]] | None = None,
+    lookup_context: _ApprovalLookupContext | None = None,
 ) -> dict[str, Any]:
     """Build card approval progress and current responsible job title summary."""
-    total = get_workflow_max_order(workflow_type=workflow_type)
+    total = (
+        lookup_context.get_max_order(workflow_type)
+        if lookup_context is not None
+        else get_workflow_max_order(workflow_type=workflow_type)
+    )
     display_current = min(current_order, total) if total else current_order
     is_complete = bool(total and current_order >= total)
     current_level = None
     if total and is_waiting_for_approval and not is_complete:
-        current_level = get_next_approval_level(workflow_type=workflow_type, current_order=current_order)
+        current_level = (
+            lookup_context.get_next_level(workflow_type, current_order)
+            if lookup_context is not None
+            else get_next_approval_level(workflow_type=workflow_type, current_order=current_order)
+        )
 
     required_job_title = current_level.job_title if current_level else None
     employee_names = compact_employee_names(
-        names=get_job_title_employee_names(job_title=required_job_title, cache=employee_cache),
+        job_title=required_job_title,
+        cache=employee_cache,
     )
     if not total:
         responsible_state = 'not_configured'
@@ -939,7 +1142,11 @@ def build_card_approval_summary(
         'progress_label': APPROVAL_PROGRESS_LABELS.get(workflow_type, 'تقدم التعميد'),
         'progress_current': display_current,
         'progress_total': total,
-        'progress_percent': approval_progress_percent(current_order=current_order, workflow_type=workflow_type),
+        'progress_percent': approval_progress_percent(
+            current_order=current_order,
+            workflow_type=workflow_type,
+            max_order=total,
+        ),
         'current_level': current_level,
         'current_level_order': current_level.order_number if current_level else None,
         'current_required_job_title': required_job_title.title_name if required_job_title else '',
@@ -958,6 +1165,7 @@ def build_spare_part_card_summary(
     *,
     spare_request: SparePartRequest,
     employee_cache: dict[int, list[str]] | None = None,
+    lookup_context: _ApprovalLookupContext | None = None,
 ) -> dict[str, Any]:
     """Build maintenance card summary payload for a spare part request."""
     workflow_type = get_spare_part_workflow_type(spare_part_request=spare_request)
@@ -976,6 +1184,7 @@ def build_spare_part_card_summary(
             current_order=spare_request.acceptance,
             is_waiting_for_approval=spare_request.status == SPARE_PART_WAITING_STATUS,
             employee_cache=employee_cache,
+            lookup_context=lookup_context,
         ),
         'is_accepted_all_part_or_some_none': spare_request.is_accepted_all_part_or_some_none(),
     }
@@ -985,6 +1194,7 @@ def build_report_card_summary(
     *,
     report: CompleteReport,
     employee_cache: dict[int, list[str]] | None = None,
+    lookup_context: _ApprovalLookupContext | None = None,
 ) -> dict[str, Any]:
     """Build maintenance card summary payload for a completion report."""
     return {
@@ -997,6 +1207,7 @@ def build_report_card_summary(
             current_order=report.acceptance,
             is_waiting_for_approval=report.status == REPORT_WAITING_STATUS,
             employee_cache=employee_cache,
+            lookup_context=lookup_context,
         ),
     }
 
@@ -1077,6 +1288,7 @@ def resolve_approval_level_authorization(
     permissions: JobTitlePermission | None,
     approval_level: ApprovalLevel | None,
     requested_mode: str | None = None,
+    lookup_context: _ApprovalLookupContext | None = None,
 ) -> dict[str, Any]:
     """Resolve direct and delegated authorization for an approval level."""
     job_title = getattr(permissions, 'job_title', None)
@@ -1095,30 +1307,42 @@ def resolve_approval_level_authorization(
 
     normal_permission_name = f"approval_level:{approval_level.pk}"
     delegation_permission_name = f"approval_delegation:{approval_level.pk}"
-    normal_denied = user_permission_override_matches(
-        effective_user,
-        normal_permission_name,
-        UserPermissionOverride.ACTION_DENY,
-    )
-    delegated_denied = user_permission_override_matches(
-        effective_user,
-        delegation_permission_name,
-        UserPermissionOverride.ACTION_DENY,
-    )
-    delegated_granted = user_permission_override_matches(
-        effective_user,
-        delegation_permission_name,
-        UserPermissionOverride.ACTION_GRANT,
-    )
-    normal_allowed = approval_level.job_title_id == job_title.id and not normal_denied
-    delegated_allowed = (
-        ApprovalDelegation.objects.filter(
+    if lookup_context is not None and lookup_context.permissions is permissions:
+        normal_denied = lookup_context.has_override(
+            normal_permission_name,
+            UserPermissionOverride.ACTION_DENY,
+        )
+        delegated_denied = lookup_context.has_override(
+            delegation_permission_name,
+            UserPermissionOverride.ACTION_DENY,
+        )
+        delegated_granted = lookup_context.has_override(
+            delegation_permission_name,
+            UserPermissionOverride.ACTION_GRANT,
+        )
+        has_delegation = lookup_context.is_delegated_for_level(approval_level)
+    else:
+        normal_denied = user_permission_override_matches(
+            effective_user,
+            normal_permission_name,
+            UserPermissionOverride.ACTION_DENY,
+        )
+        delegated_denied = user_permission_override_matches(
+            effective_user,
+            delegation_permission_name,
+            UserPermissionOverride.ACTION_DENY,
+        )
+        delegated_granted = user_permission_override_matches(
+            effective_user,
+            delegation_permission_name,
+            UserPermissionOverride.ACTION_GRANT,
+        )
+        has_delegation = ApprovalDelegation.objects.filter(
             source_job_title=job_title,
             approval_level=approval_level,
         ).exists()
-        or delegated_granted
-    )
-    delegated_allowed = delegated_allowed and not delegated_denied
+    normal_allowed = approval_level.job_title_id == job_title.id and not normal_denied
+    delegated_allowed = (has_delegation or delegated_granted) and not delegated_denied
 
     if requested_mode == APPROVAL_MODE_NORMAL:
         selected_mode = APPROVAL_MODE_NORMAL if normal_allowed else ''
@@ -1228,7 +1452,8 @@ def build_approval_action_options(
     required_job_title = authorization.get('required_job_title')
     approval_level = authorization.get('approval_level')
     required_employee_names = compact_employee_names(
-        names=get_job_title_employee_names(job_title=required_job_title, cache=employee_cache),
+        job_title=required_job_title,
+        cache=employee_cache,
     )
     required_employee_names_text = '، '.join(required_employee_names)
     workflow_label = APPROVAL_CONFIRMATION_WORKFLOW_LABELS.get(workflow_type, 'طلب')
@@ -1522,12 +1747,18 @@ def get_approval_authorization(
     current_order: int,
     permissions: JobTitlePermission | None,
     workflow_type: str,
+    lookup_context: _ApprovalLookupContext | None = None,
 ) -> tuple[ApprovalLevel | None, dict[str, Any]]:
     """Return (next_level, authorization_dict) for the given workflow and order."""
-    next_level = get_next_approval_level(workflow_type=workflow_type, current_order=current_order)
+    next_level = (
+        lookup_context.get_next_level(workflow_type, current_order)
+        if lookup_context is not None
+        else get_next_approval_level(workflow_type=workflow_type, current_order=current_order)
+    )
     return next_level, resolve_approval_level_authorization(
         permissions=permissions,
         approval_level=next_level,
+        lookup_context=lookup_context,
     )
 
 
@@ -1553,44 +1784,44 @@ def can_user_approve_spare_part_request(
     *,
     spare_part_request: SparePartRequest,
     permissions: JobTitlePermission | None,
+    lookup_context: _ApprovalLookupContext | None = None,
 ) -> bool:
     """Return whether permissions allow approving the spare part request at its current level."""
     if spare_part_request.status != SPARE_PART_WAITING_STATUS:
         return False
-    settings = get_spare_part_approval_settings(
+    approval_settings = get_spare_part_approval_settings(
         spare_part_request=spare_part_request,
         permissions=permissions,
     )
+    if not getattr(permissions, approval_settings['permission_name'], False):
+        return False
     current_level, authorization = get_approval_authorization(
         current_order=spare_part_request.acceptance,
         permissions=permissions,
-        workflow_type=settings['workflow_type'],
+        workflow_type=approval_settings['workflow_type'],
+        lookup_context=lookup_context,
     )
-    return bool(
-        getattr(permissions, settings['permission_name'], False)
-        and current_level is not None
-        and authorization['allowed']
-    )
+    return bool(current_level is not None and authorization['allowed'])
 
 
 def can_user_approve_complete_report(
     *,
     report: CompleteReport | None,
     permissions: JobTitlePermission | None,
+    lookup_context: _ApprovalLookupContext | None = None,
 ) -> bool:
     """Return whether permissions allow approving the completion report at its current level."""
     if not report or report.status != REPORT_WAITING_STATUS:
+        return False
+    if not getattr(permissions, 'can_approve_achievement_report', False):
         return False
     current_level, authorization = get_approval_authorization(
         current_order=report.acceptance,
         permissions=permissions,
         workflow_type=ApprovalWorkflow.ACHIEVEMENT_REPORT,
+        lookup_context=lookup_context,
     )
-    return bool(
-        getattr(permissions, 'can_approve_achievement_report', False)
-        and current_level is not None
-        and authorization['allowed']
-    )
+    return bool(current_level is not None and authorization['allowed'])
 
 
 # ---------------------------------------------------------------------------
@@ -1602,23 +1833,37 @@ def can_show_spare_part_approval_buttons(
     *,
     user: AbstractBaseUser | AnonymousUser,
     spare_request: SparePartRequest | None,
+    lookup_context: _ApprovalLookupContext | None = None,
+    maintenance_request: MaintenanceRequest | None = None,
 ) -> bool:
     """Return whether spare part approval buttons should be shown to user."""
     if not spare_request or not user or not user.is_authenticated:
         return False
     if spare_request.status != SPARE_PART_WAITING_STATUS:
         return False
-    if spare_request.maintenance_request.status != 'awaiting_parts':
+    parent_request = maintenance_request or spare_request.maintenance_request
+    if parent_request.status != 'awaiting_parts':
         return False
-    next_level = get_next_approval_level(
-        workflow_type=get_spare_part_workflow_type(spare_part_request=spare_request),
-        current_order=spare_request.acceptance,
+    workflow_type = get_spare_part_workflow_type(spare_part_request=spare_request)
+    next_level = (
+        lookup_context.get_next_level(workflow_type, spare_request.acceptance)
+        if lookup_context is not None
+        else get_next_approval_level(
+            workflow_type=workflow_type,
+            current_order=spare_request.acceptance,
+        )
     )
     if has_user_approval(obj=spare_request, user=user, approval_level=next_level):
         return False
+    permissions = (
+        lookup_context.permissions
+        if lookup_context is not None and lookup_context.permissions is not None
+        else get_permissions(user=user)
+    )
     return can_user_approve_spare_part_request(
         spare_part_request=spare_request,
-        permissions=get_permissions(user=user),
+        permissions=permissions,
+        lookup_context=lookup_context,
     )
 
 
@@ -1635,10 +1880,12 @@ def can_show_maintenance_accept_button(
     *,
     user: AbstractBaseUser | AnonymousUser,
     maintenance_request: MaintenanceRequest,
+    permissions: JobTitlePermission | None = None,
 ) -> bool:
     """Return whether maintenance request assignment/acceptance button is visible to user."""
+    resolved_permissions = permissions if permissions is not None else get_permissions(user=user)
     return bool(
-        get_permissions(user=user).can_approve_maintenance
+        resolved_permissions.can_approve_maintenance
         and maintenance_request.status in ('pending', 'reject_assignment')
     )
 
@@ -1647,10 +1894,12 @@ def can_show_maintenance_reject_button(
     *,
     user: AbstractBaseUser | AnonymousUser,
     maintenance_request: MaintenanceRequest,
+    permissions: JobTitlePermission | None = None,
 ) -> bool:
     """Return whether maintenance request rejection button is visible to user."""
+    resolved_permissions = permissions if permissions is not None else get_permissions(user=user)
     return bool(
-        get_permissions(user=user).can_approve_maintenance
+        resolved_permissions.can_approve_maintenance
         and maintenance_request.status == 'pending'
     )
 
@@ -1659,32 +1908,45 @@ def can_show_assignment_accept_button(
     *,
     user: AbstractBaseUser | AnonymousUser,
     maintenance_request: MaintenanceRequest,
+    permissions: JobTitlePermission | None = None,
+    profile: Profile | None = None,
 ) -> bool:
     """Return whether assigned engineer can accept assignment."""
-    return bool(
-        maintenance_request.status == 'assigned'
-        and maintenance_request.assigned_technician == get_profile(user=user)
-        and get_permissions(user=user).is_engineer
-    )
+    if maintenance_request.status != 'assigned':
+        return False
+    resolved_profile = profile if profile is not None else get_profile(user=user)
+    if not resolved_profile or maintenance_request.assigned_technician_id != resolved_profile.pk:
+        return False
+    resolved_permissions = permissions if permissions is not None else get_permissions(user=user)
+    return bool(resolved_permissions.is_engineer)
 
 
 def can_show_assignment_reject_button(
     *,
     user: AbstractBaseUser | AnonymousUser,
     maintenance_request: MaintenanceRequest,
+    permissions: JobTitlePermission | None = None,
+    profile: Profile | None = None,
 ) -> bool:
     """Return whether assigned engineer can reject assignment."""
-    return can_show_assignment_accept_button(user=user, maintenance_request=maintenance_request)
+    return can_show_assignment_accept_button(
+        user=user,
+        maintenance_request=maintenance_request,
+        permissions=permissions,
+        profile=profile,
+    )
 
 
 def can_show_reassign_engineer_button(
     *,
     user: AbstractBaseUser | AnonymousUser,
     maintenance_request: MaintenanceRequest,
+    permissions: JobTitlePermission | None = None,
 ) -> bool:
     """Return whether reassign engineer button is visible to user."""
+    resolved_permissions = permissions if permissions is not None else get_permissions(user=user)
     return bool(
-        get_permissions(user=user).can_approve_maintenance
+        resolved_permissions.can_approve_maintenance
         and maintenance_request.status == 'reject_assignment'
     )
 
@@ -1693,108 +1955,138 @@ def can_show_create_spare_part_button(
     *,
     user: AbstractBaseUser | AnonymousUser,
     maintenance_request: MaintenanceRequest,
+    permissions: JobTitlePermission | None = None,
+    profile: Profile | None = None,
 ) -> bool:
     """Return whether create spare part request button is visible to user."""
-    return bool(
-        maintenance_request.status == 'accept_assignment_start_progress'
-        and maintenance_request.assigned_technician == get_profile(user=user)
-        and get_permissions(user=user).can_add_spare_parts
-    )
+    if maintenance_request.status != 'accept_assignment_start_progress':
+        return False
+    resolved_profile = profile if profile is not None else get_profile(user=user)
+    if not resolved_profile or maintenance_request.assigned_technician_id != resolved_profile.pk:
+        return False
+    resolved_permissions = permissions if permissions is not None else get_permissions(user=user)
+    return bool(resolved_permissions.can_add_spare_parts)
 
 
 def can_show_create_complete_report_button(
     *,
     user: AbstractBaseUser | AnonymousUser,
     maintenance_request: MaintenanceRequest,
+    permissions: JobTitlePermission | None = None,
+    profile: Profile | None = None,
 ) -> bool:
     """Return whether create completion report button is visible to user."""
-    return bool(
-        maintenance_request.status in (
-            'accept_assignment_start_progress',
-            'obtained_parts',
-            'completed_report_rejected',
-        )
-        and maintenance_request.assigned_technician == get_profile(user=user)
-        and get_permissions(user=user).can_add_achievement_report
-    )
+    if maintenance_request.status not in (
+        'accept_assignment_start_progress',
+        'obtained_parts',
+        'completed_report_rejected',
+    ):
+        return False
+    resolved_profile = profile if profile is not None else get_profile(user=user)
+    if not resolved_profile or maintenance_request.assigned_technician_id != resolved_profile.pk:
+        return False
+    resolved_permissions = permissions if permissions is not None else get_permissions(user=user)
+    return bool(resolved_permissions.can_add_achievement_report)
 
 
 def can_show_spare_part_resubmit_button(
     *,
     user: AbstractBaseUser | AnonymousUser,
     spare_request: SparePartRequest | None,
+    permissions: JobTitlePermission | None = None,
+    profile: Profile | None = None,
 ) -> bool:
     """Return whether resubmit spare part button is visible to user."""
-    return bool(
-        spare_request
-        and spare_request.status == 'rejected'
-        and spare_request.engineer == get_profile(user=user)
-        and get_permissions(user=user).can_edit_delete_pending_parts
-    )
+    if not spare_request or spare_request.status != 'rejected':
+        return False
+    resolved_profile = profile if profile is not None else get_profile(user=user)
+    if not resolved_profile or spare_request.engineer_id != resolved_profile.pk:
+        return False
+    resolved_permissions = permissions if permissions is not None else get_permissions(user=user)
+    return bool(resolved_permissions.can_edit_delete_pending_parts)
 
 
 def can_show_purchase_available_button(
     *,
     user: AbstractBaseUser | AnonymousUser,
     spare_request: SparePartRequest | None,
+    permissions: JobTitlePermission | None = None,
 ) -> bool:
     """Return whether mark-purchase-available button is visible to user."""
-    return bool(
-        spare_request
-        and spare_request.status == 'waiting_purchase_accepted_parts'
-        and get_permissions(user=user).can_register_spare_part_available
-    )
+    if not spare_request or spare_request.status != 'waiting_purchase_accepted_parts':
+        return False
+    resolved_permissions = permissions if permissions is not None else get_permissions(user=user)
+    return bool(resolved_permissions.can_register_spare_part_available)
 
 
 def can_show_issue_from_store_button(
     *,
     user: AbstractBaseUser | AnonymousUser,
     spare_request: SparePartRequest | None,
+    permissions: JobTitlePermission | None = None,
 ) -> bool:
     """Return whether issue-from-store button is visible to user."""
-    return bool(
-        spare_request
-        and spare_request.status in (
-            'bought_available_parts',
-            'issue_available_parts_issued_waiting_confirmation',
-        )
-        and get_permissions(user=user).can_issue_from_store
-    )
+    if not spare_request or spare_request.status not in (
+        'bought_available_parts',
+        'issue_available_parts_issued_waiting_confirmation',
+    ):
+        return False
+    resolved_permissions = permissions if permissions is not None else get_permissions(user=user)
+    return bool(resolved_permissions.can_issue_from_store)
 
 
 def can_show_confirm_issuance_button(
     *,
     user: AbstractBaseUser | AnonymousUser,
     spare_request: SparePartRequest | None,
+    permissions: JobTitlePermission | None = None,
+    profile: Profile | None = None,
 ) -> bool:
     """Return whether confirm-issuance button is visible to user."""
-    return bool(
-        spare_request
-        and spare_request.status == 'avaliable_parts_issued_waiting_confirmation'
-        and spare_request.engineer == get_profile(user=user)
-        and get_permissions(user=user).can_confirm_issuance
-    )
+    if not spare_request or spare_request.status != 'avaliable_parts_issued_waiting_confirmation':
+        return False
+    resolved_profile = profile if profile is not None else get_profile(user=user)
+    if not resolved_profile or spare_request.engineer_id != resolved_profile.pk:
+        return False
+    resolved_permissions = permissions if permissions is not None else get_permissions(user=user)
+    return bool(resolved_permissions.can_confirm_issuance)
 
 
 def can_show_complete_report_approval_buttons(
     *,
     user: AbstractBaseUser | AnonymousUser,
     report: CompleteReport | None,
+    lookup_context: _ApprovalLookupContext | None = None,
+    maintenance_request: MaintenanceRequest | None = None,
 ) -> bool:
     """Return whether completion report approval buttons are visible to user."""
     if not report or not user or not user.is_authenticated:
         return False
     if report.status != REPORT_WAITING_STATUS:
         return False
-    if report.maintenance_request.status != MAINTENANCE_REPORT_WAITING_STATUS:
+    parent_request = maintenance_request or report.maintenance_request
+    if parent_request.status != MAINTENANCE_REPORT_WAITING_STATUS:
         return False
-    next_level = get_next_approval_level(
-        workflow_type=ApprovalWorkflow.ACHIEVEMENT_REPORT,
-        current_order=report.acceptance,
+    next_level = (
+        lookup_context.get_next_level(ApprovalWorkflow.ACHIEVEMENT_REPORT, report.acceptance)
+        if lookup_context is not None
+        else get_next_approval_level(
+            workflow_type=ApprovalWorkflow.ACHIEVEMENT_REPORT,
+            current_order=report.acceptance,
+        )
     )
     if has_user_approval(obj=report, user=user, approval_level=next_level):
         return False
-    return can_user_approve_complete_report(report=report, permissions=get_permissions(user=user))
+    permissions = (
+        lookup_context.permissions
+        if lookup_context is not None and lookup_context.permissions is not None
+        else get_permissions(user=user)
+    )
+    return can_user_approve_complete_report(
+        report=report,
+        permissions=permissions,
+        lookup_context=lookup_context,
+    )
 
 
 def can_show_complete_report_reject_button(
@@ -1810,51 +2102,225 @@ def can_show_complete_report_resubmit_button(
     *,
     user: AbstractBaseUser | AnonymousUser,
     report: CompleteReport | None,
+    permissions: JobTitlePermission | None = None,
+    profile: Profile | None = None,
+    maintenance_request: MaintenanceRequest | None = None,
 ) -> bool:
     """Return whether completion report resubmit button is visible to user."""
-    return bool(
-        report
-        and report.status == 'rejected'
-        and report.maintenance_request.assigned_technician == get_profile(user=user)
-        and get_permissions(user=user).can_edit_delete_pending_report
-    )
+    if not report or report.status != 'rejected':
+        return False
+    resolved_profile = profile if profile is not None else get_profile(user=user)
+    parent_request = maintenance_request or report.maintenance_request
+    if not resolved_profile or parent_request.assigned_technician_id != resolved_profile.pk:
+        return False
+    resolved_permissions = permissions if permissions is not None else get_permissions(user=user)
+    return bool(resolved_permissions.can_edit_delete_pending_report)
+
+
+def _actionable_maintenance_candidate_filter(
+    *,
+    permissions: JobTitlePermission,
+    profile: Profile,
+) -> Q | None:
+    clauses: list[Q] = []
+    if permissions.can_approve_maintenance:
+        clauses.append(Q(status__in=('pending', 'reject_assignment')))
+    if permissions.is_engineer:
+        clauses.append(Q(status='assigned', assigned_technician_id=profile.pk))
+    if permissions.can_add_spare_parts:
+        clauses.append(Q(status='accept_assignment_start_progress', assigned_technician_id=profile.pk))
+    if permissions.can_add_achievement_report:
+        clauses.append(
+            Q(
+                status__in=(
+                    'accept_assignment_start_progress',
+                    'obtained_parts',
+                    'completed_report_rejected',
+                ),
+                assigned_technician_id=profile.pk,
+            )
+        )
+    if permissions.can_approve_purchase_order and permissions.can_approve_store_requisition:
+        clauses.append(Q(status='awaiting_parts', spare_parts__status=SPARE_PART_WAITING_STATUS))
+    elif permissions.can_approve_purchase_order:
+        clauses.append(
+            Q(
+                status='awaiting_parts',
+                spare_parts__status=SPARE_PART_WAITING_STATUS,
+                spare_parts__order_kind='purchase_requisition',
+            )
+        )
+    elif permissions.can_approve_store_requisition:
+        clauses.append(
+            Q(
+                status='awaiting_parts',
+                spare_parts__status=SPARE_PART_WAITING_STATUS,
+                spare_parts__order_kind='store_requisition',
+            )
+        )
+    if permissions.can_edit_delete_pending_parts:
+        clauses.append(Q(spare_parts__status='rejected', spare_parts__engineer_id=profile.pk))
+    if permissions.can_register_spare_part_available:
+        clauses.append(Q(spare_parts__status='waiting_purchase_accepted_parts'))
+    if permissions.can_issue_from_store:
+        clauses.append(
+            Q(
+                spare_parts__status__in=(
+                    'bought_available_parts',
+                    'issue_available_parts_issued_waiting_confirmation',
+                )
+            )
+        )
+    if permissions.can_confirm_issuance:
+        clauses.append(
+            Q(
+                spare_parts__status='avaliable_parts_issued_waiting_confirmation',
+                spare_parts__engineer_id=profile.pk,
+            )
+        )
+    if permissions.can_approve_achievement_report:
+        clauses.append(
+            Q(
+                status=MAINTENANCE_REPORT_WAITING_STATUS,
+                completed_report__status=REPORT_WAITING_STATUS,
+            )
+        )
+    if permissions.can_edit_delete_pending_report:
+        clauses.append(Q(completed_report__status='rejected', assigned_technician_id=profile.pk))
+
+    if not clauses:
+        return None
+    combined = clauses[0]
+    for clause in clauses[1:]:
+        combined |= clause
+    return combined
+
+
+def _actionable_spare_part_candidate_filter(
+    *,
+    permissions: JobTitlePermission,
+    profile: Profile,
+) -> Q | None:
+    clauses: list[Q] = []
+    if permissions.can_approve_purchase_order and permissions.can_approve_store_requisition:
+        clauses.append(Q(status=SPARE_PART_WAITING_STATUS, maintenance_request__status='awaiting_parts'))
+    elif permissions.can_approve_purchase_order:
+        clauses.append(
+            Q(
+                status=SPARE_PART_WAITING_STATUS,
+                order_kind='purchase_requisition',
+                maintenance_request__status='awaiting_parts',
+            )
+        )
+    elif permissions.can_approve_store_requisition:
+        clauses.append(
+            Q(
+                status=SPARE_PART_WAITING_STATUS,
+                order_kind='store_requisition',
+                maintenance_request__status='awaiting_parts',
+            )
+        )
+    if permissions.can_register_spare_part_available:
+        clauses.append(Q(status='waiting_purchase_accepted_parts'))
+    if permissions.can_issue_from_store:
+        clauses.append(
+            Q(
+                status__in=(
+                    'bought_available_parts',
+                    'issue_available_parts_issued_waiting_confirmation',
+                )
+            )
+        )
+    if permissions.can_confirm_issuance:
+        clauses.append(
+            Q(
+                status='avaliable_parts_issued_waiting_confirmation',
+                engineer_id=profile.pk,
+            )
+        )
+
+    if not clauses:
+        return None
+    combined = clauses[0]
+    for clause in clauses[1:]:
+        combined |= clause
+    return combined
 
 
 def user_can_take_maintenance_action(
     *,
     user: AbstractBaseUser | AnonymousUser,
     maintenance_request: MaintenanceRequest,
+    lookup_context: _ApprovalLookupContext | None = None,
 ) -> bool:
     """Return whether user has at least one pending action on maintenance_request."""
     if maintenance_request.status in FINAL_MAINTENANCE_STATUSES:
         return False
 
+    context = lookup_context if lookup_context is not None else _ApprovalLookupContext(user=user)
+    permissions = context.permissions
+    profile = context.profile
+
     direct_action = any((
-        can_show_maintenance_accept_button(user=user, maintenance_request=maintenance_request),
-        can_show_maintenance_reject_button(user=user, maintenance_request=maintenance_request),
-        can_show_assignment_accept_button(user=user, maintenance_request=maintenance_request),
-        can_show_assignment_reject_button(user=user, maintenance_request=maintenance_request),
-        can_show_reassign_engineer_button(user=user, maintenance_request=maintenance_request),
-        can_show_create_spare_part_button(user=user, maintenance_request=maintenance_request),
-        can_show_create_complete_report_button(user=user, maintenance_request=maintenance_request),
+        can_show_maintenance_accept_button(user=user, maintenance_request=maintenance_request, permissions=permissions),
+        can_show_maintenance_reject_button(user=user, maintenance_request=maintenance_request, permissions=permissions),
+        can_show_assignment_accept_button(user=user, maintenance_request=maintenance_request, permissions=permissions, profile=profile),
+        can_show_assignment_reject_button(user=user, maintenance_request=maintenance_request, permissions=permissions, profile=profile),
+        can_show_reassign_engineer_button(user=user, maintenance_request=maintenance_request, permissions=permissions),
+        can_show_create_spare_part_button(user=user, maintenance_request=maintenance_request, permissions=permissions, profile=profile),
+        can_show_create_complete_report_button(user=user, maintenance_request=maintenance_request, permissions=permissions, profile=profile),
     ))
     if direct_action:
         return True
 
     for spare_request in maintenance_request.spare_parts.all():
         if any((
-            can_show_spare_part_approval_buttons(user=user, spare_request=spare_request),
-            can_show_spare_part_resubmit_button(user=user, spare_request=spare_request),
-            can_show_purchase_available_button(user=user, spare_request=spare_request),
-            can_show_issue_from_store_button(user=user, spare_request=spare_request),
-            can_show_confirm_issuance_button(user=user, spare_request=spare_request),
+            can_show_spare_part_approval_buttons(
+                user=user,
+                spare_request=spare_request,
+                lookup_context=context,
+                maintenance_request=maintenance_request,
+            ),
+            can_show_spare_part_resubmit_button(
+                user=user,
+                spare_request=spare_request,
+                permissions=permissions,
+                profile=profile,
+            ),
+            can_show_purchase_available_button(
+                user=user,
+                spare_request=spare_request,
+                permissions=permissions,
+            ),
+            can_show_issue_from_store_button(
+                user=user,
+                spare_request=spare_request,
+                permissions=permissions,
+            ),
+            can_show_confirm_issuance_button(
+                user=user,
+                spare_request=spare_request,
+                permissions=permissions,
+                profile=profile,
+            ),
         )):
             return True
 
     for report in maintenance_request.completed_report.all():
         if any((
-            can_show_complete_report_approval_buttons(user=user, report=report),
-            can_show_complete_report_resubmit_button(user=user, report=report),
+            can_show_complete_report_approval_buttons(
+                user=user,
+                report=report,
+                lookup_context=context,
+                maintenance_request=maintenance_request,
+            ),
+            can_show_complete_report_resubmit_button(
+                user=user,
+                report=report,
+                permissions=permissions,
+                profile=profile,
+                maintenance_request=maintenance_request,
+            ),
         )):
             return True
 
@@ -1864,64 +2330,170 @@ def user_can_take_maintenance_action(
 def get_user_actionable_maintenance_requests(
     *,
     user: AbstractBaseUser | AnonymousUser,
+    lookup_context: _ApprovalLookupContext | None = None,
 ) -> list[MaintenanceRequest]:
     """Return active visible maintenance requests where user can currently take an action."""
     if not user or not user.is_authenticated:
         return []
-    queryset = active_maintenance_queryset(
-        queryset=visible_maintenance_requests(user=user, queryset=maintenance_queryset()),
-    ).prefetch_related(
-        'spare_parts__approvals',
-        'completed_report__approvals',
+    context = lookup_context if lookup_context is not None else _ApprovalLookupContext(user=user)
+    if not context.permissions or not context.profile:
+        return []
+    candidate_filter = _actionable_maintenance_candidate_filter(
+        permissions=context.permissions,
+        profile=context.profile,
+    )
+    if candidate_filter is None:
+        return []
+
+    queryset = (
+        active_maintenance_queryset(
+            queryset=visible_maintenance_requests(user=user, queryset=MaintenanceRequest.objects.all()),
+        )
+        .filter(candidate_filter)
+        .prefetch_related(
+            Prefetch(
+                'spare_parts',
+                queryset=SparePartRequest.objects.only(
+                    'id',
+                    'maintenance_request_id',
+                    'engineer_id',
+                    'order_kind',
+                    'status',
+                    'acceptance',
+                ).prefetch_related(
+                    Prefetch(
+                        'approvals',
+                        queryset=SparePartApproval.objects.only('id', 'request_id', 'approver_id', 'approval_level_id'),
+                    )
+                ),
+            ),
+            Prefetch(
+                'completed_report',
+                queryset=CompleteReport.objects.only(
+                    'id',
+                    'maintenance_request_id',
+                    'status',
+                    'acceptance',
+                ).prefetch_related(
+                    Prefetch(
+                        'approvals',
+                        queryset=CompleteReportApproval.objects.only('id', 'report_id', 'approver_id', 'approval_level_id'),
+                    )
+                ),
+            ),
+        )
     )
     return [
         maintenance_request
         for maintenance_request in queryset
-        if user_can_take_maintenance_action(user=user, maintenance_request=maintenance_request)
+        if user_can_take_maintenance_action(
+            user=user,
+            maintenance_request=maintenance_request,
+            lookup_context=context,
+        )
     ]
 
 
-def get_pending_maintenance_actions_count(*, user: AbstractBaseUser | AnonymousUser) -> int:
+def get_pending_maintenance_actions_count(
+    *,
+    user: AbstractBaseUser | AnonymousUser,
+    lookup_context: _ApprovalLookupContext | None = None,
+) -> int:
     """Return count of active maintenance requests requiring user's action."""
-    return len(get_user_actionable_maintenance_requests(user=user))
+    return len(get_user_actionable_maintenance_requests(user=user, lookup_context=lookup_context))
 
 
 def user_can_take_spare_part_action(
     *,
     user: AbstractBaseUser | AnonymousUser,
     spare_request: SparePartRequest,
+    lookup_context: _ApprovalLookupContext | None = None,
 ) -> bool:
     """Return whether user can currently take an action on spare_request."""
+    context = lookup_context if lookup_context is not None else _ApprovalLookupContext(user=user)
+    permissions = context.permissions
+    profile = context.profile
     return any((
-        can_show_spare_part_approval_buttons(user=user, spare_request=spare_request),
-        can_show_spare_part_resubmit_button(user=user, spare_request=spare_request),
-        can_show_purchase_available_button(user=user, spare_request=spare_request),
-        can_show_issue_from_store_button(user=user, spare_request=spare_request),
-        can_show_confirm_issuance_button(user=user, spare_request=spare_request),
+        can_show_spare_part_approval_buttons(
+            user=user,
+            spare_request=spare_request,
+            lookup_context=context,
+        ),
+        can_show_spare_part_resubmit_button(
+            user=user,
+            spare_request=spare_request,
+            permissions=permissions,
+            profile=profile,
+        ),
+        can_show_purchase_available_button(
+            user=user,
+            spare_request=spare_request,
+            permissions=permissions,
+        ),
+        can_show_issue_from_store_button(
+            user=user,
+            spare_request=spare_request,
+            permissions=permissions,
+        ),
+        can_show_confirm_issuance_button(
+            user=user,
+            spare_request=spare_request,
+            permissions=permissions,
+            profile=profile,
+        ),
     ))
 
 
 def get_user_actionable_spare_part_requests(
     *,
     user: AbstractBaseUser | AnonymousUser,
+    lookup_context: _ApprovalLookupContext | None = None,
 ) -> list[SparePartRequest]:
-    """Return visible spare part requests (excluding issued) requiring user's action."""
+    """Return visible active spare part requests (excluding issued and rejected) requiring user's action."""
     if not user or not user.is_authenticated:
         return []
-    queryset = visible_spare_part_requests(
-        user=user,
-        queryset=spare_part_request_queryset().prefetch_related('approvals'),
-    ).exclude(status='avaliable_parts_issued')
+    context = lookup_context if lookup_context is not None else _ApprovalLookupContext(user=user)
+    if not context.permissions or not context.profile:
+        return []
+    candidate_filter = _actionable_spare_part_candidate_filter(
+        permissions=context.permissions,
+        profile=context.profile,
+    )
+    if candidate_filter is None:
+        return []
+
+    queryset = (
+        visible_spare_part_requests(
+            user=user,
+            queryset=SparePartRequest.objects.select_related('maintenance_request'),
+        )
+        .exclude(status__in=FINAL_SPARE_PART_STATUSES)
+        .filter(candidate_filter)
+        .prefetch_related(
+            Prefetch(
+                'approvals',
+                queryset=SparePartApproval.objects.only('id', 'request_id', 'approver_id', 'approval_level_id'),
+            )
+        )
+    )
     return [
         spare_request
         for spare_request in queryset
-        if user_can_take_spare_part_action(user=user, spare_request=spare_request)
+        if user_can_take_spare_part_action(
+            user=user,
+            spare_request=spare_request,
+            lookup_context=context,
+        )
     ]
 
 
-def get_pending_spare_part_actions_count(*, user: AbstractBaseUser | AnonymousUser) -> int:
+def get_pending_spare_part_actions_count(
+    *,
+    user: AbstractBaseUser | AnonymousUser,
+    lookup_context: _ApprovalLookupContext | None = None,
+) -> int:
     """Return count of spare part requests requiring user's action."""
-    return len(get_user_actionable_spare_part_requests(user=user))
+    return len(get_user_actionable_spare_part_requests(user=user, lookup_context=lookup_context))
 
 
 # ---------------------------------------------------------------------------
@@ -2250,8 +2822,8 @@ def resolve_notification_redirect_url(
     return reverse('notifications_list')
 
 
-def get_sidebar_counts(*, user: AbstractBaseUser | AnonymousUser) -> dict[str, Any]:
-    """Return sidebar badge counts and latest unread notifications for context processors."""
+def get_sidebar_counts(*, user: AbstractBaseUser | AnonymousUser | None) -> dict[str, Any]:
+    """Return cached sidebar badge counts and latest unread notifications for context processors."""
     if not user or not user.is_authenticated:
         return {
             'maintenance_action_required_count': 0,
@@ -2260,14 +2832,52 @@ def get_sidebar_counts(*, user: AbstractBaseUser | AnonymousUser) -> dict[str, A
             'latest_unread_notifications': [],
             'can_manage_system_setup': False,
         }
-    notifications = unread_notifications_queryset(user=user)
-    return {
-        'maintenance_action_required_count': get_pending_maintenance_actions_count(user=user),
-        'spare_part_action_required_count': get_pending_spare_part_actions_count(user=user),
-        'unread_notifications_count': notifications.count(),
-        'latest_unread_notifications': notifications[:5],
-        'can_manage_system_setup': user_can_manage_system_setup(user),
+
+    user_version_key = _sidebar_user_version_key(user.pk)
+    versions = cache.get_many([SIDEBAR_COUNTS_GLOBAL_VERSION_KEY, user_version_key])
+    global_version = versions.get(SIDEBAR_COUNTS_GLOBAL_VERSION_KEY)
+    if global_version is None:
+        cache.add(SIDEBAR_COUNTS_GLOBAL_VERSION_KEY, 1, timeout=None)
+        global_version = cache.get(SIDEBAR_COUNTS_GLOBAL_VERSION_KEY) or 1
+    user_version = versions.get(user_version_key)
+    if user_version is None:
+        cache.add(user_version_key, 1, timeout=None)
+        user_version = cache.get(user_version_key) or 1
+
+    cache_key = f'maintenance:sidebar_counts:u{user.pk}:g{global_version}:uv{user_version}'
+    cached_payload = cache.get(cache_key)
+    if cached_payload is not None:
+        return cached_payload
+
+    notifications = (
+        Notification.objects.filter(recipient=user, is_read=False)
+        .only('id', 'title', 'created_at')
+        .order_by('-created_at')
+    )
+    latest_batch = list(notifications[:6])
+    if len(latest_batch) > 5:
+        unread_count = notifications.count()
+        latest_notifications = latest_batch[:5]
+    else:
+        unread_count = len(latest_batch)
+        latest_notifications = latest_batch
+
+    lookup_context = _ApprovalLookupContext(user=user)
+    payload = {
+        'maintenance_action_required_count': get_pending_maintenance_actions_count(
+            user=user,
+            lookup_context=lookup_context,
+        ),
+        'spare_part_action_required_count': get_pending_spare_part_actions_count(
+            user=user,
+            lookup_context=lookup_context,
+        ),
+        'unread_notifications_count': unread_count,
+        'latest_unread_notifications': latest_notifications,
+        'can_manage_system_setup': bool(getattr(lookup_context.permissions, 'can_manage_system_setup', False)),
     }
+    cache.set(cache_key, payload, SIDEBAR_COUNTS_CACHE_TTL)
+    return payload
 
 
 # ---------------------------------------------------------------------------
@@ -2282,9 +2892,13 @@ def build_maintenance_list_items(
 ) -> tuple[list[MaintenanceRequest], bool]:
     """Attach card summary, approval options, and action flags to maintenance list items."""
     items = list(objects)
-    permissions = get_permissions(user=user)
-    profile = get_profile(user=user)
-    employee_cache: dict[int, list[str]] = {}
+    if not items:
+        return [], False
+
+    lookup_context = _ApprovalLookupContext(user=user)
+    permissions = lookup_context.permissions
+    profile = lookup_context.profile
+    employee_cache = lookup_context.employee_cache
     show_spare_part_reject_modals = False
 
     for maintenance_request in items:
@@ -2296,19 +2910,29 @@ def build_maintenance_list_items(
             _attach_approval_progress(
                 obj=latest_spare_part,
                 workflow_type=get_spare_part_workflow_type(spare_part_request=latest_spare_part),
+                lookup_context=lookup_context,
             )
         if latest_report:
             _attach_approval_progress(
                 obj=latest_report,
                 workflow_type=ApprovalWorkflow.ACHIEVEMENT_REPORT,
+                lookup_context=lookup_context,
             )
         spare_part_summary = (
-            build_spare_part_card_summary(spare_request=latest_spare_part, employee_cache=employee_cache)
+            build_spare_part_card_summary(
+                spare_request=latest_spare_part,
+                employee_cache=employee_cache,
+                lookup_context=lookup_context,
+            )
             if latest_spare_part
             else None
         )
         report_summary = (
-            build_report_card_summary(report=latest_report, employee_cache=employee_cache)
+            build_report_card_summary(
+                report=latest_report,
+                employee_cache=employee_cache,
+                lookup_context=lookup_context,
+            )
             if latest_report
             else None
         )
@@ -2331,6 +2955,8 @@ def build_maintenance_list_items(
         maintenance_request.can_approve_spare_part_from_card = can_show_spare_part_approval_buttons(
             user=user,
             spare_request=latest_spare_part,
+            lookup_context=lookup_context,
+            maintenance_request=maintenance_request,
         )
         if latest_spare_part:
             spare_workflow_type = get_spare_part_workflow_type(spare_part_request=latest_spare_part)
@@ -2338,6 +2964,7 @@ def build_maintenance_list_items(
                 current_order=latest_spare_part.acceptance,
                 permissions=permissions,
                 workflow_type=spare_workflow_type,
+                lookup_context=lookup_context,
             )
             maintenance_request.spare_part_approval_action_label = approval_action_label(
                 authorization=spare_authorization,
@@ -2373,7 +3000,7 @@ def build_maintenance_list_items(
             show_spare_part_reject_modals = True
 
         maintenance_request.is_assigned_to_current_user = bool(
-            profile and maintenance_request.assigned_technician == profile
+            profile and maintenance_request.assigned_technician_id == profile.pk
         )
         maintenance_request.can_create_spare_part = (
             maintenance_request.is_assigned_to_current_user
@@ -2398,13 +3025,19 @@ def build_maintenance_list_items(
         )
         maintenance_request.can_approve_report = bool(
             latest_report
-            and can_show_complete_report_approval_buttons(user=user, report=latest_report)
+            and can_show_complete_report_approval_buttons(
+                user=user,
+                report=latest_report,
+                lookup_context=lookup_context,
+                maintenance_request=maintenance_request,
+            )
         )
         if latest_report:
             _report_level, report_authorization = get_approval_authorization(
                 current_order=latest_report.acceptance,
                 permissions=permissions,
                 workflow_type=ApprovalWorkflow.ACHIEVEMENT_REPORT,
+                lookup_context=lookup_context,
             )
             maintenance_request.report_approval_action_label = approval_action_label(
                 authorization=report_authorization,
@@ -2546,25 +3179,28 @@ def build_spare_part_list_items(
 ) -> list[SparePartRequest]:
     """Attach approval progress, action labels, and flags to spare part list items."""
     items = list(objects)
-    permissions = get_permissions(user=user)
-    profile = get_profile(user=user)
-    employee_cache: dict[int, list[str]] = {}
+    if not items:
+        return []
+
+    lookup_context = _ApprovalLookupContext(user=user)
+    permissions = lookup_context.permissions
+    profile = lookup_context.profile
+    employee_cache = lookup_context.employee_cache
 
     for part_request in items:
         workflow_type = get_spare_part_workflow_type(spare_part_request=part_request)
-        next_level = get_next_approval_level(
-            workflow_type=workflow_type,
-            current_order=part_request.acceptance,
-        )
-        _approval_level, approval_authorization = get_approval_authorization(
-            current_order=part_request.acceptance,
+        next_level = lookup_context.get_next_level(workflow_type, part_request.acceptance)
+        approval_authorization = resolve_approval_level_authorization(
             permissions=permissions,
-            workflow_type=workflow_type,
+            approval_level=next_level,
+            lookup_context=lookup_context,
         )
-        part_request.approval_total = get_workflow_max_order(workflow_type=workflow_type)
+        total_orders = lookup_context.get_max_order(workflow_type)
+        part_request.approval_total = total_orders
         part_request.approval_percent = approval_progress_percent(
             current_order=part_request.acceptance,
             workflow_type=workflow_type,
+            max_order=total_orders,
         )
         part_request.next_approval_title = (
             "مكتمل التعميد"
@@ -2583,11 +3219,22 @@ def build_spare_part_list_items(
             authorization=approval_authorization,
             normal_label='رفض كل القطع',
         )
-        already_approved = has_user_approval(obj=part_request, user=user, approval_level=next_level)
-        part_request.can_take_approval_action = (
-            can_user_approve_spare_part_request(spare_part_request=part_request, permissions=permissions)
-            and not already_approved
+        approval_settings = get_spare_part_approval_settings(
+            spare_part_request=part_request,
+            permissions=permissions,
         )
+        can_approve_by_role = (
+            part_request.status == SPARE_PART_WAITING_STATUS
+            and getattr(permissions, approval_settings['permission_name'], False)
+            and next_level is not None
+            and approval_authorization['allowed']
+        )
+        already_approved = (
+            has_user_approval(obj=part_request, user=user, approval_level=next_level)
+            if can_approve_by_role
+            else False
+        )
+        part_request.can_take_approval_action = bool(can_approve_by_role and not already_approved)
         part_request.approval_actions = (
             build_approval_action_options(
                 user=user,
@@ -2614,7 +3261,7 @@ def build_spare_part_list_items(
         part_request.can_confirm_issuance_action = bool(
             permissions.can_confirm_issuance
             and profile
-            and part_request.engineer == profile
+            and part_request.engineer_id == profile.pk
             and part_request.status == 'avaliable_parts_issued_waiting_confirmation'
         )
     return items
@@ -2626,9 +3273,12 @@ def build_spare_part_history_items(
 ) -> list[SparePartRequest]:
     """Attach workflow approval_total to spare part history items."""
     items = list(objects)
+    if not items:
+        return []
+    lookup_context = _ApprovalLookupContext()
     for part_request in items:
-        part_request.approval_total = get_workflow_max_order(
-            workflow_type=get_spare_part_workflow_type(spare_part_request=part_request),
+        part_request.approval_total = lookup_context.get_max_order(
+            get_spare_part_workflow_type(spare_part_request=part_request),
         )
     return items
 
@@ -3027,6 +3677,7 @@ __all__ = [
     'get_visible_spare_part_requests',
     'get_workflow_max_order',
     'has_user_approval',
+    'invalidate_sidebar_counts',
     'is_workflow_complete',
     'latest_approval',
     'latest_related',

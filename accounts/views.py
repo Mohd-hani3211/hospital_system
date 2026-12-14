@@ -223,7 +223,6 @@ class AuditLogListView(AuditLogRequiredMixin, ListView):
         context['title'] = 'سجل العمليات'
         context['filters'] = self.request.GET
         context['action_choices'] = AuditLog.ACTION_CHOICES
-        context['model_names'] = selectors.audit_log_model_names()
         context.update(account_navigation_context(
             'سجل العمليات',
             section_label='الإدارة',
@@ -491,6 +490,7 @@ class EmployeesList(SystemAdminRequiredMixin, ListView):
     model = User
     template_name = 'employees.html'
     context_object_name = 'employees'
+    paginate_by = 25
 
     def get_queryset(self):
         params = self.request.GET
@@ -889,6 +889,7 @@ class JobTitlesList(SystemAdminRequiredMixin, ListView):
     model = JobTitle
     template_name = 'roles.html'
     context_object_name = 'job_titles'
+    paginate_by = 25
 
     def get_queryset(self):
         params = self.request.GET
@@ -1151,6 +1152,7 @@ class SpecialtiesList(SystemAdminRequiredMixin, ListView):
     model = Specialty
     template_name = 'specialties.html'
     context_object_name = 'specialties'
+    paginate_by = 25
 
     def get_queryset(self):
         params = self.request.GET

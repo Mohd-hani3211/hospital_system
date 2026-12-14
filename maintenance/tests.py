@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import datetime, timedelta
 from unittest.mock import patch
 
 from django.contrib.auth.models import User
@@ -23,7 +23,7 @@ from accounts.models import (
     Specialty,
 )
 from hospital_units.models import Building, Department, Floor
-from maintenance import selectors, services
+from maintenance import context_processors, selectors, services
 from maintenance.models import (
     CompleteReportApproval,
     MaintenanceRequest,
@@ -556,6 +556,7 @@ class DynamicApprovalHierarchyTests(TestCase):
 
 class MaintenanceTestMixin:
     def init_maintenance_fixtures(self):
+        selectors.invalidate_sidebar_counts()
         self.building = Building.objects.create(name='Central Building')
         self.floor = Floor.objects.create(building=self.building, name='First Floor')
         self.department = Department.objects.create(floor=self.floor, name='Radiology')
@@ -1763,3 +1764,357 @@ class MaintenanceViewsTests(MaintenanceTestMixin, TestCase):
         dash_resp = self.client.get(reverse('maintenance_dashboard'), {'period': 'last_7_days'})
         self.assertEqual(dash_resp.status_code, 200)
         self.assertIn('kpis', dash_resp.context)
+
+
+class MaintenancePerformanceAndQueryTests(MaintenanceTestMixin, TestCase):
+    def setUp(self):
+        self.init_maintenance_fixtures()
+        self.setup_approval_levels()
+        self.factory = RequestFactory()
+
+    def tearDown(self):
+        selectors.invalidate_sidebar_counts()
+
+    def test_spare_part_acceptance_state_uses_prefetched_cache_and_single_aggregate_fallback(self):
+        maint = MaintenanceRequest.objects.create(
+            description='Pump overhaul',
+            requester=self.dept_manager,
+            department=self.department,
+            required_specialty=self.specialty,
+            assigned_technician=self.engineer.profile,
+            status='awaiting_parts',
+        )
+        all_accepted_req = SparePartRequest.objects.create(
+            maintenance_request=maint,
+            engineer=self.engineer.profile,
+            order_kind='purchase_requisition',
+            description='All accepted',
+            status='awaiting_for_accepenace',
+        )
+        SpareParts.objects.create(order=all_accepted_req, part_name='Seal', quantity=1, acceptance=1, is_rejected=False)
+
+        all_rejected_req = SparePartRequest.objects.create(
+            maintenance_request=maint,
+            engineer=self.engineer.profile,
+            order_kind='purchase_requisition',
+            description='All rejected',
+            status='rejected',
+        )
+        SpareParts.objects.create(order=all_rejected_req, part_name='Pipe', quantity=1, acceptance=0, is_rejected=True)
+
+        mixed_req = SparePartRequest.objects.create(
+            maintenance_request=maint,
+            engineer=self.engineer.profile,
+            order_kind='purchase_requisition',
+            description='Mixed',
+            status='awaiting_for_accepenace',
+        )
+        SpareParts.objects.create(order=mixed_req, part_name='Valve', quantity=1, acceptance=1, is_rejected=False)
+        SpareParts.objects.create(order=mixed_req, part_name='Gasket', quantity=2, acceptance=0, is_rejected=True)
+
+        empty_req = SparePartRequest.objects.create(
+            maintenance_request=maint,
+            engineer=self.engineer.profile,
+            order_kind='purchase_requisition',
+            description='Empty',
+            status='awaiting_for_accepenace',
+        )
+
+        prefetched = list(
+            SparePartRequest.objects.filter(
+                pk__in=[all_accepted_req.pk, all_rejected_req.pk, mixed_req.pk, empty_req.pk],
+            )
+            .prefetch_related('spare_parts')
+            .order_by('pk')
+        )
+        for item in prefetched:
+            self.assertIn('spare_parts', item._prefetched_objects_cache)
+
+        with self.assertNumQueries(0):
+            results = [item.is_accepted_all_part_or_some_none() for item in prefetched]
+        self.assertEqual(results, [True, -1, 0, None])
+
+        # Un-prefetched fallback runs a single aggregate query per call (not 4 queries).
+        fresh_mixed = SparePartRequest.objects.get(pk=mixed_req.pk)
+        with self.assertNumQueries(1):
+            self.assertEqual(fresh_mixed.is_accepted_all_part_or_some_none(), 0)
+
+        fresh_accepted = SparePartRequest.objects.get(pk=all_accepted_req.pk)
+        with self.assertNumQueries(1):
+            self.assertIs(fresh_accepted.is_accepted_all_part_or_some_none(), True)
+
+        fresh_rejected = SparePartRequest.objects.get(pk=all_rejected_req.pk)
+        with self.assertNumQueries(1):
+            self.assertEqual(fresh_rejected.is_accepted_all_part_or_some_none(), -1)
+
+        fresh_empty = SparePartRequest.objects.get(pk=empty_req.pk)
+        with self.assertNumQueries(1):
+            self.assertIsNone(fresh_empty.is_accepted_all_part_or_some_none())
+
+    def test_sidebar_counts_caching_trimmed_notifications_and_on_commit_invalidation(self):
+        maint = MaintenanceRequest.objects.create(
+            description='Chiller motor issue',
+            requester=self.dept_manager,
+            department=self.department,
+            required_specialty=self.specialty,
+            assigned_technician=self.engineer.profile,
+            status='awaiting_parts',
+        )
+        # Historical rejected and issued spare-part requests must be excluded from pending counts
+        # even for the engineer who owns them.
+        SparePartRequest.objects.create(
+            maintenance_request=maint,
+            engineer=self.engineer.profile,
+            order_kind='purchase_requisition',
+            description='Old rejected part',
+            status='rejected',
+        )
+        SparePartRequest.objects.create(
+            maintenance_request=maint,
+            engineer=self.engineer.profile,
+            order_kind='store_requisition',
+            description='Already issued part',
+            status='avaliable_parts_issued',
+            acceptance=1,
+        )
+        active_sp = SparePartRequest.objects.create(
+            maintenance_request=maint,
+            engineer=self.engineer.profile,
+            order_kind='purchase_requisition',
+            description='Pending belt',
+            status='awaiting_for_accepenace',
+        )
+        SpareParts.objects.create(order=active_sp, part_name='Belt', quantity=1)
+
+        notif = Notification.objects.create(
+            recipient=self.supervisor,
+            title='Pending spare part',
+            message='Needs approval',
+            related_spare_part_request=active_sp,
+        )
+
+        # Engineer has 0 pending spare part actions because rejected and issued are excluded.
+        eng_request = self.factory.get('/')
+        eng_request.user = self.engineer
+        eng_counts = context_processors.maintenance_sidebar_counts(eng_request)
+        self.assertEqual(eng_counts['spare_part_action_required_count'], 0)
+
+        # First supervisor call populates cache and trims notification fields without select_related JOINs.
+        sup_request = self.factory.get('/')
+        sup_request.user = self.supervisor
+        sup_counts = context_processors.maintenance_sidebar_counts(sup_request)
+        self.assertEqual(sup_counts['maintenance_action_required_count'], 1)
+        self.assertEqual(sup_counts['spare_part_action_required_count'], 1)
+        self.assertEqual(sup_counts['unread_notifications_count'], 1)
+        self.assertEqual(len(sup_counts['latest_unread_notifications']), 1)
+        cached_notif = sup_counts['latest_unread_notifications'][0]
+        self.assertEqual(cached_notif.title, 'Pending spare part')
+        self.assertIn('message', cached_notif.get_deferred_fields())
+        self.assertIn('related_maintenance_request_id', cached_notif.get_deferred_fields())
+
+        # Repeated load hits cache with 0 database queries.
+        with self.assertNumQueries(0):
+            cached_again = context_processors.maintenance_sidebar_counts(sup_request)
+        self.assertEqual(cached_again['maintenance_action_required_count'], 1)
+        self.assertEqual(cached_again['unread_notifications_count'], 1)
+
+        # Mutation inside captureOnCommitCallbacks invalidates after commit cleanly.
+        with self.captureOnCommitCallbacks(execute=True):
+            services.maintenance_request_create(
+                actor=self.dept_manager,
+                description='New pending fault',
+                required_specialty=self.specialty,
+            )
+            # Before commit callbacks fire, cache is still served without invalidation.
+            with self.assertNumQueries(0):
+                pre_commit_counts = context_processors.maintenance_sidebar_counts(sup_request)
+            self.assertEqual(pre_commit_counts['maintenance_action_required_count'], 1)
+
+        post_commit_counts = context_processors.maintenance_sidebar_counts(sup_request)
+        self.assertEqual(post_commit_counts['maintenance_action_required_count'], 2)
+        self.assertEqual(post_commit_counts['unread_notifications_count'], 2)
+
+        # Notification read mutation invalidates per-user sidebar cache on commit.
+        with self.captureOnCommitCallbacks(execute=True):
+            services.mark_notification_as_read(notification=notif, actor=self.supervisor)
+
+        after_read_counts = context_processors.maintenance_sidebar_counts(sup_request)
+        self.assertEqual(after_read_counts['unread_notifications_count'], 1)
+        with self.assertNumQueries(0):
+            self.assertEqual(context_processors.maintenance_sidebar_counts(sup_request)['unread_notifications_count'], 1)
+
+    def test_datetime_range_boundaries_in_maintenance_and_spare_part_filters(self):
+        tz = timezone.get_current_timezone()
+        before_start = timezone.make_aware(datetime(2026, 5, 9, 23, 59, 59), tz)
+        # 00:30+03:00 is 21:30 UTC on the previous calendar day in UTC, verifying local timezone bounds.
+        at_start = timezone.make_aware(datetime(2026, 5, 10, 0, 0, 0), tz)
+        early_local = timezone.make_aware(datetime(2026, 5, 10, 0, 30, 0), tz)
+        before_end = timezone.make_aware(datetime(2026, 5, 10, 23, 59, 59), tz)
+        at_next_day = timezone.make_aware(datetime(2026, 5, 11, 0, 0, 0), tz)
+
+        m_before = MaintenanceRequest.objects.create(
+            description='Before range',
+            requester=self.dept_manager,
+            department=self.department,
+            required_specialty=self.specialty,
+            status='pending',
+        )
+        m_start = MaintenanceRequest.objects.create(
+            description='At start',
+            requester=self.dept_manager,
+            department=self.department,
+            required_specialty=self.specialty,
+            status='pending',
+        )
+        m_early = MaintenanceRequest.objects.create(
+            description='Early local',
+            requester=self.dept_manager,
+            department=self.department,
+            required_specialty=self.specialty,
+            status='pending',
+        )
+        m_end = MaintenanceRequest.objects.create(
+            description='Before end',
+            requester=self.dept_manager,
+            department=self.department,
+            required_specialty=self.specialty,
+            status='pending',
+        )
+        m_next = MaintenanceRequest.objects.create(
+            description='At next day',
+            requester=self.dept_manager,
+            department=self.department,
+            required_specialty=self.specialty,
+            status='pending',
+        )
+        MaintenanceRequest.objects.filter(pk=m_before.pk).update(created_at=before_start)
+        MaintenanceRequest.objects.filter(pk=m_start.pk).update(created_at=at_start)
+        MaintenanceRequest.objects.filter(pk=m_early.pk).update(created_at=early_local)
+        MaintenanceRequest.objects.filter(pk=m_end.pk).update(created_at=before_end)
+        MaintenanceRequest.objects.filter(pk=m_next.pk).update(created_at=at_next_day)
+
+        base_m_qs = selectors.get_active_maintenance_requests(user=self.supervisor)
+        filtered_m = list(
+            selectors.apply_maintenance_filters(
+                queryset=base_m_qs,
+                user=self.supervisor,
+                created_from='2026-05-10',
+                created_to='2026-05-10',
+            )
+        )
+        self.assertEqual({item.pk for item in filtered_m}, {m_start.pk, m_early.pk, m_end.pk})
+
+        sp_before = SparePartRequest.objects.create(
+            maintenance_request=m_start,
+            engineer=self.engineer.profile,
+            order_kind='purchase_requisition',
+            description='SP before',
+            status='awaiting_for_accepenace',
+        )
+        sp_in = SparePartRequest.objects.create(
+            maintenance_request=m_early,
+            engineer=self.engineer.profile,
+            order_kind='purchase_requisition',
+            description='SP in',
+            status='awaiting_for_accepenace',
+        )
+        sp_next = SparePartRequest.objects.create(
+            maintenance_request=m_end,
+            engineer=self.engineer.profile,
+            order_kind='purchase_requisition',
+            description='SP next',
+            status='awaiting_for_accepenace',
+        )
+        SparePartRequest.objects.filter(pk=sp_before.pk).update(created_at=before_start)
+        SparePartRequest.objects.filter(pk=sp_in.pk).update(created_at=early_local)
+        SparePartRequest.objects.filter(pk=sp_next.pk).update(created_at=at_next_day)
+
+        base_sp_qs = selectors.get_active_spare_part_requests(user=self.supervisor)
+        filtered_sp = list(
+            selectors.apply_spare_part_filters(
+                queryset=base_sp_qs,
+                user=self.supervisor,
+                created_from='2026-05-10',
+                created_to='2026-05-10',
+            )
+        )
+        self.assertEqual([item.pk for item in filtered_sp], [sp_in.pk])
+
+    def test_assignable_engineers_compact_employee_names_and_shared_list_lookups(self):
+        # get_assignable_engineers preloads user and specialty.
+        engineers = list(selectors.get_assignable_engineers())
+        self.assertTrue(engineers)
+        with self.assertNumQueries(0):
+            _ = [(eng.user.username, eng.specialty.name) for eng in engineers]
+
+        # compact_employee_names uses .count() + [:limit] for JobTitle.
+        for idx in range(5):
+            self.create_user_with_profile(
+                f'sup_extra_{idx}',
+                self.supervisor_job,
+                first_name=f'Sup{idx}',
+                last_name='Staff',
+            )
+        inactive = self.create_user_with_profile(
+            'sup_inactive',
+            self.supervisor_job,
+            first_name='Inactive',
+            last_name='User',
+        )
+        inactive.is_active = False
+        inactive.save(update_fields=['is_active'])
+
+        with self.assertNumQueries(2):
+            compacted = selectors.compact_employee_names(job_title=self.supervisor_job, limit=3)
+        self.assertEqual(len(compacted), 4)
+        self.assertEqual(compacted[-1], 'و 3 آخرون')
+
+        # build_maintenance_list_items & build_spare_part_list_items share ApprovalLevel/Delegation lookups.
+        ApprovalDelegation.objects.create(
+            source_job_title=self.dept_manager_job,
+            approval_level=self.purchase_level_1,
+        )
+        for idx in range(3):
+            req = MaintenanceRequest.objects.create(
+                description=f'Batch {idx}',
+                requester=self.dept_manager,
+                department=self.department,
+                required_specialty=self.specialty,
+                assigned_technician=self.engineer.profile,
+                status='awaiting_parts',
+            )
+            sp = SparePartRequest.objects.create(
+                maintenance_request=req,
+                engineer=self.engineer.profile,
+                order_kind='purchase_requisition',
+                description=f'Part {idx}',
+                status='awaiting_for_accepenace',
+            )
+            SpareParts.objects.create(order=sp, part_name=f'Item {idx}', quantity=1)
+
+        maint_items = list(
+            selectors.get_active_maintenance_requests(
+                user=self.supervisor,
+                queryset=selectors.maintenance_queryset(),
+            )
+        )
+        with self.assertNumQueries(5):
+            built_items, show_modals = selectors.build_maintenance_list_items(
+                objects=maint_items,
+                user=self.supervisor,
+            )
+        self.assertEqual(len(built_items), 3)
+        self.assertTrue(show_modals)
+
+        spare_items = list(
+            selectors.get_active_spare_part_requests(
+                user=self.supervisor,
+                queryset=selectors.spare_part_request_queryset(),
+            )
+        )
+        with self.assertNumQueries(5):
+            built_spares = selectors.build_spare_part_list_items(
+                objects=spare_items,
+                user=self.supervisor,
+            )
+        self.assertEqual(len(built_spares), 3)

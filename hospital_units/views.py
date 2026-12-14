@@ -101,6 +101,7 @@ class BuildingsList(SystemSetupRequiredMixin, ListView):
     model = Building
     template_name = 'buildings.html'
     context_object_name = 'buildings'
+    paginate_by = 25
 
     def get_queryset(self):
         return selectors.building_list(
@@ -198,6 +199,7 @@ class FloorsList(SystemSetupRequiredMixin, ListView):
     model = Floor
     template_name = 'floors.html'
     context_object_name = 'floors'
+    paginate_by = 25
 
     def get_queryset(self):
         return selectors.floor_list(
@@ -308,6 +310,7 @@ class DepartmentsList(SystemSetupRequiredMixin, ListView):
     model = Department
     template_name = 'departments.html'
     context_object_name = 'departments'
+    paginate_by = 25
 
     def get_queryset(self):
         return selectors.department_list(

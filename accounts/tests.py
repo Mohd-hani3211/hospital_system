@@ -1,10 +1,10 @@
 import json
 import tempfile
-from datetime import timedelta
+from datetime import datetime, time, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
-from django.contrib.auth.models import Permission, User
+from django.contrib.auth.models import Group, Permission, User
 from django.core.cache import cache
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -14,9 +14,22 @@ from django.test import RequestFactory, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
-from accounts import selectors, services
+from accounts import context_processors as accounts_context_processors, selectors, services
 from accounts.audit_log_service import create_audit_log
 from accounts.forms import JobTitlePermissionForm
+from accounts.permissions import (
+    clear_user_permission_cache,
+    get_effective_permissions,
+    get_system_setup_admin_users,
+    get_user_permission_override_sets,
+    get_user_role_permissions,
+    user_can_manage_backups,
+    user_can_manage_system_setup,
+    user_has_any_role_permission,
+    user_has_role_permission,
+    user_permission_is_denied,
+    user_permission_override_matches,
+)
 from accounts.models import (
     ApprovalDelegation,
     ApprovalLevel,
@@ -355,6 +368,8 @@ class AccountsSelectorsTests(AccountsTestMixin, TestCase):
             permission_name='can_view_employees',
             action=UserPermissionOverride.ACTION_DENY,
         )
+        clear_user_permission_cache(self.engineer_user)
+        clear_user_permission_cache(self.manager_user)
 
         self.assertTrue(selectors.user_can_manage_permission_overrides(user=self.engineer_user))
         self.assertTrue(selectors.user_permission_is_denied(user=self.manager_user, permission_name='can_view_employees'))
@@ -539,6 +554,169 @@ class AccountsSelectorsTests(AccountsTestMixin, TestCase):
             self.assertEqual(len(selectors.get_backups_list()), 1)
             self.assertEqual(selectors.get_backup_file_path(filename=backup_path.name), backup_path.resolve())
             self.assertIsNone(selectors.get_backup_file_path(filename='../evil.json'))
+
+    def test_permission_memoization_and_cache_invalidation(self):
+        fresh_user = User.objects.select_related(
+            'profile',
+            'profile__job_title',
+            'profile__job_title__permissions',
+        ).get(pk=self.manager_user.pk)
+
+        with self.assertNumQueries(3):
+            perms = get_effective_permissions(fresh_user)
+            self.assertTrue(perms.can_view_employees)
+            for field_name in (
+                'can_view_employees',
+                'can_add_employees',
+                'can_edit_employees',
+                'can_delete_employees',
+                'can_view_job_titles',
+                'can_approve_purchase_order',
+                'can_view_dashboard',
+                'can_manage_backups',
+                'can_manage_system_settings',
+                'can_view_audit_log',
+            ):
+                user_has_role_permission(fresh_user, field_name)
+            user_can_manage_system_setup(fresh_user)
+            user_can_manage_backups(fresh_user)
+            user_has_any_role_permission(fresh_user, 'can_view_employees', 'can_add_employees')
+            user_permission_is_denied(fresh_user, 'can_view_employees')
+            user_permission_override_matches(fresh_user, 'can_view_employees', UserPermissionOverride.ACTION_GRANT)
+            get_user_role_permissions(fresh_user)
+            get_user_permission_override_sets(fresh_user)
+
+        with self.assertNumQueries(0):
+            self.assertTrue(user_has_role_permission(fresh_user, 'can_view_employees'))
+            self.assertTrue(user_has_role_permission(fresh_user, 'can_approve_purchase_order'))
+            self.assertFalse(user_has_role_permission(fresh_user, 'can_view_audit_log', auth_permission='accounts.can_view_audit_log'))
+            self.assertFalse(user_can_manage_system_setup(fresh_user))
+            self.assertFalse(user_can_manage_backups(fresh_user))
+            self.assertFalse(user_permission_is_denied(fresh_user, 'can_view_employees'))
+            self.assertIsNotNone(get_user_role_permissions(fresh_user))
+            self.assertEqual(get_user_permission_override_sets(fresh_user), (set(), set()))
+
+        self.assertTrue(hasattr(fresh_user, '_role_permissions_cache'))
+        self.assertTrue(hasattr(fresh_user, '_override_sets_cache'))
+        self.assertTrue(hasattr(fresh_user, '_effective_permissions_cache'))
+
+        UserPermissionOverride.objects.create(
+            user=fresh_user,
+            permission_name='can_view_audit_log',
+            action=UserPermissionOverride.ACTION_GRANT,
+        )
+        self.assertFalse(user_has_role_permission(fresh_user, 'can_view_audit_log'))
+
+        clear_user_permission_cache(fresh_user)
+        self.assertFalse(hasattr(fresh_user, '_role_permissions_cache'))
+        self.assertFalse(hasattr(fresh_user, '_override_sets_cache'))
+        self.assertFalse(hasattr(fresh_user, '_effective_permissions_cache'))
+        self.assertTrue(user_has_role_permission(fresh_user, 'can_view_audit_log'))
+
+    def test_get_system_setup_admin_users_avoids_n_plus_one(self):
+        plain_job, _ = self.create_job_permission('Plain Admin Candidate')
+        override_admin, _ = self.create_employee('ovr_admin', job_title=plain_job, phone_number='744000001')
+        UserPermissionOverride.objects.create(
+            user=override_admin,
+            permission_name='can_manage_system_setup',
+            action=UserPermissionOverride.ACTION_GRANT,
+        )
+
+        with self.assertNumQueries(4):
+            admins = get_system_setup_admin_users()
+        self.assertEqual({user.pk for user in admins}, {self.admin_user.pk, override_admin.pk})
+
+        perm = Permission.objects.get(content_type__app_label='accounts', codename='can_manage_system_setup')
+        group = Group.objects.create(name='Setup Admins')
+        group.permissions.add(perm)
+        group_admin, _ = self.create_employee('grp_admin', job_title=plain_job, phone_number='744000002')
+        group_admin.groups.add(group)
+
+        direct_perm_admin, _ = self.create_employee('dir_admin', job_title=plain_job, phone_number='744000003')
+        direct_perm_admin.user_permissions.add(perm)
+
+        super_admin, _ = self.create_employee('sup_admin', job_title=plain_job, is_superuser=True, phone_number='744000004')
+
+        denied_admin, _ = self.create_employee(
+            'denied_admin',
+            phone_number='744000005',
+            can_manage_system_setup=True,
+        )
+        UserPermissionOverride.objects.create(
+            user=denied_admin,
+            permission_name='can_manage_system_setup',
+            action=UserPermissionOverride.ACTION_DENY,
+        )
+
+        with self.assertNumQueries(5):
+            admins_after = get_system_setup_admin_users()
+        self.assertEqual(
+            {user.pk for user in admins_after},
+            {self.admin_user.pk, override_admin.pk, group_admin.pk, direct_perm_admin.pk, super_admin.pk},
+        )
+
+    def test_audit_log_list_timezone_date_range_boundaries_and_defer(self):
+        tz = timezone.get_current_timezone()
+        before_day = AuditLog.objects.create(
+            user=self.admin_user,
+            action_type=AuditLog.ACTION_CREATE,
+            model_name='RangeTest',
+            object_id='1',
+            old_data={'a': 1},
+            new_data={'b': 2},
+            description='before day',
+        )
+        start_of_day = AuditLog.objects.create(
+            user=self.admin_user,
+            action_type=AuditLog.ACTION_CREATE,
+            model_name='RangeTest',
+            object_id='2',
+            old_data={'a': 1},
+            new_data={'b': 2},
+            description='start of day',
+        )
+        end_of_day = AuditLog.objects.create(
+            user=self.admin_user,
+            action_type=AuditLog.ACTION_CREATE,
+            model_name='RangeTest',
+            object_id='3',
+            old_data={'a': 1},
+            new_data={'b': 2},
+            description='end of day',
+        )
+        next_day_start = AuditLog.objects.create(
+            user=self.admin_user,
+            action_type=AuditLog.ACTION_CREATE,
+            model_name='RangeTest',
+            object_id='4',
+            old_data={'a': 1},
+            new_data={'b': 2},
+            description='next day start',
+        )
+
+        AuditLog.objects.filter(pk=before_day.pk).update(
+            created_at=timezone.make_aware(datetime(2026, 12, 13, 23, 59, 59, 999999), tz)
+        )
+        # 2026-12-14 00:00:00 Asia/Riyadh == 2026-12-13 21:00:00 UTC (crosses UTC date boundary)
+        AuditLog.objects.filter(pk=start_of_day.pk).update(
+            created_at=timezone.make_aware(datetime(2026, 12, 14, 0, 0, 0), tz)
+        )
+        AuditLog.objects.filter(pk=end_of_day.pk).update(
+            created_at=timezone.make_aware(datetime(2026, 12, 14, 23, 59, 59, 999999), tz)
+        )
+        AuditLog.objects.filter(pk=next_day_start.pk).update(
+            created_at=timezone.make_aware(datetime(2026, 12, 15, 0, 0, 0), tz)
+        )
+
+        same_day = list(selectors.audit_log_list(model_name='RangeTest', date_from='2026-12-14', date_to='2026-12-14'))
+        self.assertEqual([item.pk for item in same_day], [end_of_day.pk, start_of_day.pk])
+        self.assertTrue({'old_data', 'new_data'}.issubset(same_day[0].get_deferred_fields()))
+
+        from_only = list(selectors.audit_log_list(model_name='RangeTest', date_from='2026-12-14'))
+        self.assertEqual([item.pk for item in from_only], [next_day_start.pk, end_of_day.pk, start_of_day.pk])
+
+        to_only = list(selectors.audit_log_list(model_name='RangeTest', date_to='2026-12-14'))
+        self.assertEqual([item.pk for item in to_only], [end_of_day.pk, start_of_day.pk, before_day.pk])
 
 
 class AccountsServicesTests(AccountsTestMixin, TestCase):
@@ -842,6 +1020,31 @@ class AccountsServicesTests(AccountsTestMixin, TestCase):
                 services.add_approval_level(workflow_type=ApprovalWorkflow.PURCHASE, job_title_id=role_b.pk)
         self.assertFalse(connection.needs_rollback)
 
+    def test_services_clear_user_permission_cache_on_role_and_override_changes(self):
+        emp, _ = self.create_employee('cache_emp', job_title=self.staff_job, phone_number='744444445')
+        self.assertFalse(user_has_role_permission(emp, 'can_view_employees'))
+
+        services.user_permission_overrides_update(
+            employee=emp,
+            grant_permissions=['can_view_employees'],
+            deny_permissions=[],
+            actor=self.admin_user,
+        )
+        self.assertTrue(user_has_role_permission(emp, 'can_view_employees'))
+
+        admin_job, _ = self.create_job_permission('Promoted Admin', can_manage_system_setup=True)
+        services.employee_update(
+            employee=emp,
+            username='cache_emp',
+            job_title=admin_job,
+            phone_number='744444445',
+            actor=self.admin_user,
+        )
+        self.assertTrue(user_can_manage_system_setup(emp))
+
+        services.employee_toggle_active(employee=emp, actor=self.admin_user)
+        self.assertFalse(hasattr(emp, '_effective_permissions_cache'))
+
 
 class AccountsViewsTests(AccountsTestMixin, TestCase):
     def setUp(self):
@@ -1072,7 +1275,7 @@ class AccountsViewsTests(AccountsTestMixin, TestCase):
         log = AuditLog.objects.order_by('-created_at').first()
         audit_list_resp = self.client.get(reverse('audit_logs'))
         self.assertEqual(audit_list_resp.status_code, 200)
-        self.assertIn('model_names', audit_list_resp.context)
+        self.assertNotIn('model_names', audit_list_resp.context)
         audit_detail_resp = self.client.get(reverse('audit_log_detail', args=[log.pk]))
         self.assertEqual(audit_detail_resp.status_code, 200)
         self.assertEqual(audit_detail_resp.context['audit_log'], log)
@@ -1130,6 +1333,75 @@ class AccountsViewsTests(AccountsTestMixin, TestCase):
             'next': reverse('profile'),
         })
         self.assertRedirects(good_login, reverse('profile'), fetch_redirect_response=False)
+
+    def test_employees_job_titles_and_specialties_pagination_preserves_filters(self):
+        self.client.force_login(self.admin_user)
+
+        for index in range(1, 28):
+            self.create_employee(
+                f'pag_emp_{index:02d}',
+                first_name=f'PagEmp{index:02d}',
+                job_title=self.staff_job,
+                phone_number=f'755000{index:03d}',
+                employee_id=f'PG-EMP-{index:02d}',
+            )
+            self.create_job_permission(f'PagRole{index:02d}')
+            Specialty.objects.create(name=f'PagSpec{index:02d}', description='Filtered specialty')
+        Specialty.objects.create(name='OtherUnmatchedSpec', description='Excluded')
+
+        for route_name, context_key, prefix in (
+            ('employees', 'employees', 'PagEmp'),
+            ('roles', 'job_titles', 'PagRole'),
+            ('specialties', 'specialties', 'PagSpec'),
+        ):
+            page1 = self.client.get(reverse(route_name), {'q': prefix, 'ordering': 'name'})
+            self.assertEqual(page1.status_code, 200, msg=route_name)
+            self.assertTrue(page1.context['is_paginated'], msg=route_name)
+            self.assertEqual(len(page1.context[context_key]), 25, msg=route_name)
+            self.assertEqual(page1.context['page_obj'].paginator.num_pages, 2, msg=route_name)
+            self.assertIn(f'q={prefix}', page1.context['filter_query_string'], msg=route_name)
+            self.assertIn('ordering=name', page1.context['filter_query_string'], msg=route_name)
+            self.assertContains(page1, f'?q={prefix}&amp;ordering=name&page=2')
+
+            page2 = self.client.get(reverse(route_name), {'q': prefix, 'ordering': 'name', 'page': 2})
+            self.assertEqual(page2.status_code, 200, msg=route_name)
+            self.assertEqual(page2.context['page_obj'].number, 2, msg=route_name)
+            self.assertEqual(len(page2.context[context_key]), 2, msg=route_name)
+
+    def test_sidebar_engineer_avatar_and_system_settings_cache_ttl(self):
+        engineer_user, _ = self.create_employee(
+            'sidebar_eng',
+            phone_number='766666661',
+            employee_id='SB-ENG-1',
+            is_engineer=True,
+        )
+        self.client.force_login(engineer_user)
+        eng_resp = self.client.get(reverse('profile'))
+        self.assertEqual(eng_resp.status_code, 200)
+        self.assertContains(eng_resp, 'img/faces/engineer.jpg')
+        self.assertNotContains(eng_resp, 'img/faces/manager.jpg')
+
+        self.client.force_login(self.plain_user)
+        plain_resp = self.client.get(reverse('profile'))
+        self.assertEqual(plain_resp.status_code, 200)
+        self.assertContains(plain_resp, 'img/faces/manager.jpg')
+        self.assertNotContains(plain_resp, 'img/faces/engineer.jpg')
+
+        cache.delete(accounts_context_processors.SYSTEM_SETTINGS_CACHE_KEY)
+        factory = RequestFactory()
+        req = factory.get('/')
+        req.user = self.plain_user
+        with patch.object(cache, 'set', wraps=cache.set) as mock_cache_set:
+            accounts_context_processors.system_settings(req)
+        mock_cache_set.assert_called_once()
+        _, _, timeout = mock_cache_set.call_args[0]
+        self.assertEqual(timeout, accounts_context_processors.SYSTEM_SETTINGS_CACHE_TIMEOUT)
+        self.assertGreater(timeout, 0)
+
+        settings_obj = SystemSettings.get_solo()
+        settings_obj.system_name = 'Updated Cached Name'
+        settings_obj.save()
+        self.assertIsNone(cache.get(accounts_context_processors.SYSTEM_SETTINGS_CACHE_KEY))
 
 
 class EncryptedBackupAndRestoreTests(AccountsTestMixin, TestCase):

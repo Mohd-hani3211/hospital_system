@@ -1,12 +1,16 @@
 from collections.abc import Iterable
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
 
+from django.conf import settings
 from django.contrib.auth.models import AbstractBaseUser, AnonymousUser, User
 from django.core.exceptions import ValidationError
 from django.db.models import Q, QuerySet
 from django.shortcuts import get_object_or_404
 from django.urls import reverse
+from django.utils import timezone
+from django.utils.dateparse import parse_date
 
 from hospital_units.models import Building, Department, Floor
 from maintenance.access import (
@@ -279,6 +283,26 @@ def _parse_boolean_filter(value: bool | str | None) -> bool | None:
     if value == '0':
         return False
     return None
+
+
+def _parse_filter_date(value: date | str | None) -> date | None:
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    if isinstance(value, str):
+        cleaned = value.strip()
+        if not cleaned:
+            return None
+        return parse_date(cleaned)
+    return None
+
+
+def _local_day_start(day: date) -> datetime:
+    naive = datetime.combine(day, time.min)
+    if settings.USE_TZ:
+        return timezone.make_aware(naive, timezone.get_current_timezone())
+    return naive
 
 
 def _employee_override_sets(*, employee: User) -> tuple[set[str], set[str]]:
@@ -575,11 +599,11 @@ def audit_log_list(
     user_query: str = '',
     action_type: str = '',
     model_name: str = '',
-    date_from: str = '',
-    date_to: str = '',
+    date_from: date | str = '',
+    date_to: date | str = '',
 ) -> QuerySet[AuditLog]:
     """Return filtered AuditLog queryset ordered by newest first."""
-    queryset = audit_log_queryset().order_by('-created_at')
+    queryset = audit_log_queryset().defer('old_data', 'new_data').order_by('-created_at')
     if user_query:
         queryset = queryset.filter(
             Q(user__username__icontains=user_query)
@@ -590,10 +614,12 @@ def audit_log_list(
         queryset = queryset.filter(action_type=action_type)
     if model_name:
         queryset = queryset.filter(model_name__icontains=model_name)
-    if date_from:
-        queryset = queryset.filter(created_at__date__gte=date_from)
-    if date_to:
-        queryset = queryset.filter(created_at__date__lte=date_to)
+    parsed_from = _parse_filter_date(date_from)
+    if parsed_from:
+        queryset = queryset.filter(created_at__gte=_local_day_start(parsed_from))
+    parsed_to = _parse_filter_date(date_to)
+    if parsed_to:
+        queryset = queryset.filter(created_at__lt=_local_day_start(parsed_to + timedelta(days=1)))
     return queryset
 
 

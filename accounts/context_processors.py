@@ -9,6 +9,7 @@ from .permissions import get_effective_permissions
 
 
 SYSTEM_SETTINGS_CACHE_KEY = 'hmms_system_settings'
+SYSTEM_SETTINGS_CACHE_TIMEOUT = 300
 
 
 def get_default_system_settings():
@@ -31,7 +32,7 @@ def system_settings(request):
             cached_settings = SystemSettings.get_solo()
         except (DatabaseError, OperationalError, ProgrammingError):
             cached_settings = get_default_system_settings()
-        cache.set(SYSTEM_SETTINGS_CACHE_KEY, cached_settings, None)
+        cache.set(SYSTEM_SETTINGS_CACHE_KEY, cached_settings, SYSTEM_SETTINGS_CACHE_TIMEOUT)
 
     context = {
         'system_settings': cached_settings,

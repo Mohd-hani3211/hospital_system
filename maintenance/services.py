@@ -61,6 +61,7 @@ from .notifications import (
     notify_spare_part_waiting_confirmation,
     notify_users,
 )
+from .selectors import invalidate_sidebar_counts
 
 
 MAINTENANCE_REPORT_WAITING_STATUS = 'awaiting_completed_report_acceptenace'
@@ -168,6 +169,11 @@ __all__ = [
     'update_maintenance_status_from_complete_report',
     'update_maintenance_status_from_spare_part_request',
 ]
+
+
+def _schedule_sidebar_counts_invalidation(*, user_id: int | None = None) -> None:
+    """Bump sidebar counts cache version after the current transaction commits."""
+    transaction.on_commit(lambda: invalidate_sidebar_counts(user_id=user_id))
 
 
 def _display_name(user: AbstractBaseUser) -> str:
@@ -586,6 +592,7 @@ def maintenance_request_create(
         request=request,
     )
     notify_maintenance_needs_acceptance(maintenance_request)
+    _schedule_sidebar_counts_invalidation()
     return maintenance_request
 
 
@@ -631,6 +638,7 @@ def maintenance_request_update(
         description=f"تم تعديل طلب الصيانة رقم {maintenance_request.pk}",
         request=request,
     )
+    _schedule_sidebar_counts_invalidation()
     return maintenance_request
 
 
@@ -665,6 +673,7 @@ def maintenance_request_delete(
         request=request,
     )
     maintenance_request.delete()
+    _schedule_sidebar_counts_invalidation()
 
 
 @transaction.atomic
@@ -721,6 +730,7 @@ def maintenance_request_approve(
         request=request,
     )
     notify_maintenance_assigned(maintenance_request)
+    _schedule_sidebar_counts_invalidation()
     return maintenance_request
 
 
@@ -777,6 +787,7 @@ def maintenance_request_reject(
         request=request,
     )
     notify_maintenance_rejected(maintenance_request)
+    _schedule_sidebar_counts_invalidation()
     return maintenance_request
 
 
@@ -815,6 +826,7 @@ def maintenance_request_reject_assignment(
         request=request,
     )
     notify_assignment_rejected(maintenance_request, actor)
+    _schedule_sidebar_counts_invalidation()
     return maintenance_request
 
 
@@ -851,6 +863,7 @@ def maintenance_request_accept_assignment(
         description=f"قبل المهندس {_display_name(actor)} التكليف وبدأ التنفيذ",
         request=request,
     )
+    _schedule_sidebar_counts_invalidation()
     return maintenance_request
 
 
@@ -887,6 +900,7 @@ def reset_complete_report_approval(*, report: CompleteReport) -> CompleteReport:
     report.rejected_by = None
     report.rejected_reason = ''
     report.rejected_at = None
+    _schedule_sidebar_counts_invalidation()
     return report
 
 
@@ -904,6 +918,7 @@ def update_maintenance_status_from_complete_report(*, report: CompleteReport) ->
     else:
         maintenance_request.status = MAINTENANCE_REPORT_WAITING_STATUS
         maintenance_request.save(update_fields=['status', 'updated_at'])
+    _schedule_sidebar_counts_invalidation()
     return maintenance_request
 
 
@@ -1000,6 +1015,7 @@ def complete_report_submit(
         request=request,
     )
     notify_complete_report_needs_approval(report)
+    _schedule_sidebar_counts_invalidation()
     return report
 
 
@@ -1123,6 +1139,7 @@ def complete_report_approve(
     if target_report.status == 'accepted':
         target_report.refresh_from_db()
         notify_complete_report_accepted(target_report)
+    _schedule_sidebar_counts_invalidation()
     return target_report
 
 
@@ -1231,6 +1248,7 @@ def complete_report_reject(
         request=request,
     )
     notify_complete_report_rejected(target_report)
+    _schedule_sidebar_counts_invalidation()
     return target_report
 
 
@@ -1247,6 +1265,7 @@ def update_maintenance_status_from_spare_part_request(
     MaintenanceRequest.objects.filter(pk=spare_part_request.maintenance_request_id).update(
         status=maintenance_status,
     )
+    _schedule_sidebar_counts_invalidation()
 
 
 def next_spare_part_status_after_acceptance(*, spare_part_request: SparePartRequest) -> str:
@@ -1280,6 +1299,7 @@ def sync_spare_part_request_status(*, spare_part_request: SparePartRequest) -> S
 
     spare_part_request.save(update_fields=['status', 'acceptance', 'updated_at'])
     update_maintenance_status_from_spare_part_request(spare_part_request=spare_part_request)
+    _schedule_sidebar_counts_invalidation()
     return spare_part_request
 
 
@@ -1294,6 +1314,7 @@ def reset_spare_part_approval(*, spare_part_request: SparePartRequest) -> SpareP
     spare_part_request.rejected_reason = ''
     spare_part_request.rejected_at = None
     spare_part_request.spare_parts.update(acceptance=0, is_rejected=False)
+    _schedule_sidebar_counts_invalidation()
     return spare_part_request
 
 
@@ -1364,6 +1385,7 @@ def spare_part_request_create(
         description=f"تم إنشاء طلب قطع الغيار رقم {spare_part_request.pk}",
         request=request,
     )
+    _schedule_sidebar_counts_invalidation()
     return spare_part_request
 
 
@@ -1456,6 +1478,7 @@ def spare_part_request_update(
         description=description_text,
         request=request,
     )
+    _schedule_sidebar_counts_invalidation()
     return spare_part_request
 
 
@@ -1523,6 +1546,7 @@ def spare_part_request_mark_purchase_available(
         request=request,
     )
     notify_spare_part_ready_to_issue(spare_part_request)
+    _schedule_sidebar_counts_invalidation()
     return spare_part_request
 
 
@@ -1573,6 +1597,7 @@ def spare_part_request_issue_from_store(
         request=request,
     )
     notify_spare_part_waiting_confirmation(spare_part_request)
+    _schedule_sidebar_counts_invalidation()
     return spare_part_request
 
 
@@ -1616,6 +1641,7 @@ def spare_part_request_confirm_issuance(
         request=request,
     )
     notify_spare_part_issued(spare_part_request)
+    _schedule_sidebar_counts_invalidation()
     return spare_part_request
 
 
@@ -1729,6 +1755,7 @@ def approve_spare_part_request(
         and spare_part_request.status == 'issue_available_parts_issued_waiting_confirmation'
     ):
         notify_spare_part_ready_to_issue(spare_part_request)
+    _schedule_sidebar_counts_invalidation()
     return spare_part_request
 
 
@@ -1850,6 +1877,7 @@ def reject_spare_part_request(
     )
     if old_status != spare_part_request.status and spare_part_request.status == 'rejected':
         notify_spare_part_rejected(spare_part_request)
+    _schedule_sidebar_counts_invalidation()
     return spare_part_request
 
 
@@ -1865,6 +1893,7 @@ def mark_notification_as_read(
     if not notification.is_read:
         notification.is_read = True
         notification.save(update_fields=['is_read'])
+        _schedule_sidebar_counts_invalidation(user_id=actor.pk)
     return notification
 
 
@@ -1873,4 +1902,7 @@ def mark_all_notifications_as_read(*, user: AbstractBaseUser) -> int:
     """Mark all unread notifications for user as read and return the updated count."""
     if not user or not user.is_authenticated:
         return 0
-    return Notification.objects.filter(recipient=user, is_read=False).update(is_read=True)
+    updated_count = Notification.objects.filter(recipient=user, is_read=False).update(is_read=True)
+    if updated_count:
+        _schedule_sidebar_counts_invalidation(user_id=user.pk)
+    return updated_count
