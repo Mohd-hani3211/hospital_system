@@ -8,384 +8,6 @@
 
 {% block content %}
 
-<style>
-    .maintenance-cards-row {
-        align-items: flex-start;
-    }
-
-    .maintenance-card-column {
-        display: block;
-        margin-bottom: 24px;
-        padding-right: 10px;
-        padding-left: 10px;
-    }
-
-    .maintenance-card {
-        width: 100%;
-        min-height: 0;
-        height: auto;
-        display: flex;
-        flex-direction: column;
-        border-radius: 14px;
-        box-shadow: 0 12px 30px rgba(15, 23, 42, .07);
-        overflow: visible;
-    }
-
-    .maintenance-card-header {
-        min-height: 98px;
-        padding: 14px 15px 12px;
-    }
-
-    .maintenance-card-title {
-        max-width: calc(100% - 72px);
-        line-height: 1.35;
-    }
-
-    .maintenance-card-heading-row {
-        display: flex;
-        align-items: center;
-        flex-wrap: wrap;
-        gap: 5px 8px;
-    }
-
-    .maintenance-request-number {
-        display: inline-flex;
-        align-items: center;
-        padding: 2px 7px;
-        border-radius: 999px;
-        background: rgba(15, 108, 189, .08);
-        color: #607d8b;
-        font-size: .75rem;
-        font-weight: 700;
-        direction: ltr;
-        unicode-bidi: isolate;
-    }
-
-    .maintenance-header-meta {
-        display: flex;
-        align-items: center;
-        flex-wrap: wrap;
-        gap: 4px 6px;
-        max-width: 100%;
-        margin-top: 5px;
-    }
-
-    .maintenance-header-location {
-        display: block;
-        flex: 1 1 220px;
-        min-width: 0;
-        color: #4e4e4e;
-        font-size: .78rem;
-        font-weight: 600;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-    }
-
-    .maintenance-header-priority {
-        display: inline-block;
-        width: auto;
-        max-width: 100%;
-        padding: 2px 6px;
-        border-radius: 4px;
-        font-size: 11px;
-        font-weight: 700;
-        line-height: 1.25;
-        white-space: normal;
-        vertical-align: middle;
-    }
-
-    .maintenance-card-body {
-        display: flex;
-        flex: 1 1 auto;
-        flex-direction: column;
-        min-height: 0;
-        padding: 12px 16px 10px;
-        text-align: right;
-        overflow: visible;
-    }
-
-    .maintenance-info-grid {
-        display: grid;
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-        gap: 8px 12px;
-    }
-
-    .maintenance-bottom-metadata {
-        margin-top: 12px;
-        padding: 10px;
-        border: 1px solid #edf1f5;
-        border-radius: 10px;
-        background: #fbfcfd;
-    }
-
-    .maintenance-bottom-metadata .maintenance-info-grid {
-        grid-template-columns: repeat(4, minmax(0, 1fr));
-    }
-
-    .maintenance-info-item {
-        min-width: 0;
-    }
-
-    .maintenance-info-label {
-        display: block;
-        margin-bottom: 2px;
-        color: #78909c;
-        font-size: .72rem;
-    }
-
-    .maintenance-info-value {
-        display: block;
-        color: #263238;
-        font-size: .82rem;
-        font-weight: 600;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-    }
-
-    .maintenance-status-badge {
-        max-width: 100%;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-    }
-
-    .maintenance-summary-section {
-        margin-top: 0;
-        padding: 11px 12px;
-        border: 1px solid #e7edf3;
-        border-radius: 10px;
-        background: #ffffff;
-    }
-
-    .maintenance-workflow-grid {
-        display: grid;
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-        gap: 10px;
-        margin-top: 10px;
-    }
-
-    .maintenance-summary-title {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 8px;
-        margin-bottom: 8px;
-        color: #263238;
-        font-size: .86rem;
-        font-weight: 700;
-    }
-
-    .maintenance-fault-box {
-        margin-top: 10px;
-        padding: 10px 12px;
-        border-right: 4px solid #0F6CBD;
-        border-radius: 10px;
-        background: #f4f8fc;
-    }
-
-    .maintenance-fault-box p,
-    .maintenance-summary-section p {
-        line-height: 1.7;
-    }
-
-    .maintenance-neutral-note {
-        margin-top: 0;
-        padding: 9px 11px;
-        border: 1px dashed #d5dde5;
-        border-radius: 10px;
-        background: #fafafa;
-        color: #78909c;
-        font-size: .78rem;
-    }
-
-    .workflow-responsible-box {
-        margin-top: 8px;
-        padding: 8px 9px;
-        border-radius: 9px;
-        background: #fff8e1;
-        border: 1px solid #ffe0a3;
-        font-size: .78rem;
-    }
-
-    .workflow-responsible-box.is-complete {
-        background: #e8f5e9;
-        border-color: #c8e6c9;
-    }
-
-    .workflow-responsible-box.is-muted {
-        background: #f5f7f9;
-        border-color: #e1e7ed;
-    }
-
-    .workflow-progress-label {
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        gap: 8px;
-        margin-top: 9px;
-        margin-bottom: 4px;
-        color: #607d8b;
-        font-size: .76rem;
-        font-weight: 700;
-    }
-
-    .maintenance-parts-list {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 5px;
-        margin-top: 6px;
-    }
-
-    .maintenance-progress {
-        height: 6px;
-        border-radius: 10px;
-        background: #eceff1;
-    }
-
-    .maintenance-latest-action {
-        margin-top: 10px;
-        padding: 9px 11px;
-        border-radius: 10px;
-        background: #f7fafc;
-        border: 1px solid #e3eaf1;
-        font-size: .92rem;
-        font-weight: bold;
-    }
-
-    .maintenance-card-actions {
-        width: 100%;
-    }
-
-    .maintenance-action-row {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 6px;
-        justify-content: center;
-    }
-
-    .maintenance-action-row .btn,
-    .maintenance-action-row form {
-        margin: 0;
-    }
-
-    .maintenance-action-row form .btn {
-        width: 100%;
-    }
-
-    .maintenance-action-row .btn {
-        padding: 7px 10px;
-        font-size: .75rem;
-        white-space: nowrap;
-    }
-
-    .maintenance-card-footer {
-        min-height: 48px;
-        border-top: 1px solid #eee;
-        padding: 10px 14px;
-        display: block;
-        gap: 8px;
-    }
-
-    .maintenance-card-footer .badge {
-        white-space: normal;
-        text-align: right;
-    }
-
-    .filter-card-header {
-        gap: 12px;
-        flex-wrap: wrap;
-    }
-
-    .filter-card-heading {
-        flex: 1 1 260px;
-        min-width: 0;
-    }
-
-    .filter-card-toggle {
-        flex: 0 0 auto;
-        white-space: nowrap;
-    }
-
-    @media (max-width: 575.98px) {
-        .filter-card-header {
-            align-items: stretch !important;
-            flex-direction: column;
-        }
-
-        .filter-card-heading {
-            flex-basis: auto;
-            width: 100%;
-        }
-
-        .filter-card-heading .card-title {
-            align-items: center;
-            display: flex;
-            flex-wrap: wrap;
-            gap: 4px;
-            line-height: 1.5;
-        }
-
-        .filter-card-toggle {
-            justify-content: center;
-            width: 100%;
-        }
-
-        .maintenance-card {
-            min-height: 0;
-            height: auto;
-        }
-
-        .maintenance-info-grid {
-            grid-template-columns: 1fr;
-            gap: 6px;
-        }
-
-        .maintenance-workflow-grid,
-        .maintenance-bottom-metadata .maintenance-info-grid {
-            grid-template-columns: 1fr;
-        }
-
-        .maintenance-card-header {
-            min-height: 112px;
-            padding: 13px 14px 11px;
-        }
-
-        .maintenance-card-title {
-            max-width: calc(100% - 62px);
-        }
-
-        .maintenance-card-heading-row {
-            gap: 3px 6px;
-        }
-
-        .maintenance-header-location {
-            flex-basis: 100%;
-            white-space: normal;
-        }
-
-        .maintenance-action-row {
-            justify-content: stretch;
-        }
-
-        .maintenance-action-row .btn,
-        .maintenance-action-row form {
-            flex: 1 1 100%;
-        }
-    }
-
-    @media (min-width: 576px) and (max-width: 991.98px) {
-        .maintenance-workflow-grid {
-            grid-template-columns: 1fr;
-        }
-
-        .maintenance-bottom-metadata .maintenance-info-grid {
-            grid-template-columns: repeat(2, minmax(0, 1fr));
-        }
-    }
-</style>
-
 
 
  {% comment %} 
@@ -400,7 +22,7 @@
     <div class="row mb-2">
         <div class="col-12">
             <div class="card hospital-page-header p-3">
-                <div class="d-flex flex-column flex-sm-row justify-content-between align-items-sm-center align-items-start">
+                <div class="d-flex flex-column flex-sm-row flex-wrap justify-content-between align-items-sm-center align-items-start gap-2">
                     <div class="mb-3 mb-sm-0 text-right">
                         <span class="hospital-section-eyebrow d-block mb-1">إدارة دورة حياة الصيانة</span>
                         <h4 class="font-weight-bold text-dark mb-1" style="font-family: inherit;">{{ list_title|default:"إدارة طلبات الصيانة" }}</h4>
@@ -422,7 +44,7 @@
                                 data-toggle="modal"
                                 data-target="#ModalAddNRMaintenance" 
                                 data-request-id=none>
-                            <i class="material-icons ml-2" style="font-size: 20px;">add_circle</i>
+                            <i class="material-icons ml-2" style="font-size: 20px;" aria-hidden="true">add_circle</i>
                             <span>إنشاء طلب صيانة</span>
                         </button>
                     {% endif %}
@@ -435,10 +57,10 @@
     <div class="row mb-3">
         <div class="col-12">
             <div class="card filter-card">
-                <div class="card-header bg-white d-flex justify-content-between align-items-center filter-card-header">
+                <div class="card-header bg-white d-flex flex-wrap justify-content-between align-items-center filter-card-header gap-2">
                     <div class="text-right filter-card-heading">
                         <h5 class="card-title mb-0">
-                            <i class="material-icons align-middle text-primary ml-1">filter_alt</i>
+                            <i class="material-icons align-middle text-primary ml-1" aria-hidden="true">filter_alt</i>
                             الفلاتر والترتيب
                         </h5>
                         <small class="text-muted">تم العثور على {{ result_count }} طلب صيانة نشط.</small>
@@ -493,11 +115,11 @@
                                 </div>
                                 <div class="col-lg-2 col-md-6 mb-3">
                                     <label for="maintenance-created-from">من تاريخ</label>
-                                    <input id="maintenance-created-from" type="date" name="created_from" value="{{ filters.created_from }}" class="form-control">
+                                    <input id="maintenance-created-from" type="date" name="created_from" value="{{ filters.created_from }}" class="form-control" dir="ltr">
                                 </div>
                                 <div class="col-lg-2 col-md-6 mb-3">
                                     <label for="maintenance-created-to">إلى تاريخ</label>
-                                    <input id="maintenance-created-to" type="date" name="created_to" value="{{ filters.created_to }}" class="form-control">
+                                    <input id="maintenance-created-to" type="date" name="created_to" value="{{ filters.created_to }}" class="form-control" dir="ltr">
                                 </div>
                                 <div class="col-lg-3 col-md-6 mb-3">
                                     <label for="maintenance-sort">الترتيب</label>
@@ -517,15 +139,15 @@
                                     </div>
                                 </div>
                             </div>
-                            <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center" style="gap: 10px;">
-                                <div class="d-flex flex-column flex-sm-row" style="gap: 8px;">
+                            <div class="d-flex flex-column flex-md-row flex-wrap justify-content-between align-items-md-center gap-2">
+                                <div class="d-flex flex-wrap flex-column flex-sm-row gap-2">
                                     <a href="{% url 'request_list' %}" class="btn btn-secondary mb-0">مسح الفلاتر</a>
                                     <button type="submit" class="btn btn-primary mb-0">
-                                        <i class="material-icons align-middle ml-1">search</i>
+                                        <i class="material-icons align-middle ml-1" aria-hidden="true">search</i>
                                         تطبيق الفلاتر
                                     </button>
                                 </div>
-                                <div class="d-flex flex-wrap" style="gap: 8px;">
+                                <div class="d-flex flex-wrap gap-2">
                                     {% for active_filter in active_filters %}
                                         <a class="active-filter-chip" href="{% if active_filter.remove_query %}?{{ active_filter.remove_query }}{% else %}{% url 'request_list' %}{% endif %}">
                                             {{ active_filter.label }}: {{ active_filter.value }} ×
@@ -551,7 +173,7 @@
                 
                 <div class="card-header card-header-danger card-header-icon maintenance-card-header">
                     <div class="card-icon">
-                        <i class="material-icons">construction</i>
+                        <i class="material-icons" aria-hidden="true">construction</i>
                     </div>
                     
                     {% with dep=object.department %}
@@ -560,7 +182,7 @@
                             <p class="card-category text-truncate" title="{{ object.required_specialty.name }}" style="font-weight: bold; color: #333; font-size: 16px; margin-bottom: 0;">
                                 طلب: {{ object.required_specialty.name }}
                             </p>
-                            <span class="maintenance-request-number">#{{ object.id }}</span>
+                            <span class="maintenance-request-number text-break" dir="ltr">#{{ object.id }}</span>
                         </div>
                         <div class="maintenance-header-meta">
                             <small class="maintenance-header-location" title="{{ dep.name }} - {{ dep.floor.name }} - {{ dep.floor.building.name }}">
@@ -594,36 +216,36 @@
 
                 <div class="card-body maintenance-card-body" dir="rtl">
                     <div class="maintenance-fault-box">
-                        <div class="maintenance-summary-title mb-1">
+                        <div class="maintenance-summary-title flex-wrap mb-1">
                             <span>
-                                <i class="material-icons align-middle text-primary ml-1" style="font-size: 18px;">report_problem</i>
+                                <i class="material-icons align-middle text-primary ml-1" style="font-size: 18px;" aria-hidden="true">report_problem</i>
                                 وصف العطل
                             </span>
                         </div>
-                        <p class="mb-0 font-weight-bold text-dark">{{ object.description|default:"لا يوجد وصف." }}</p>
+                        <p class="mb-0 font-weight-bold text-dark text-break">{{ object.description|default:"لا يوجد وصف." }}</p>
                     </div>
 
                     <div class="maintenance-workflow-grid">
                         {% if object.spare_part_summary %}
                             {% with summary=object.spare_part_summary approval=object.spare_part_summary.approval %}
                                 <div class="maintenance-summary-section">
-                                    <div class="maintenance-summary-title">
+                                    <div class="maintenance-summary-title flex-wrap">
                                         <span>
-                                            <i class="material-icons align-middle text-primary ml-1" style="font-size: 18px;">inventory_2</i>
+                                            <i class="material-icons align-middle text-primary ml-1" style="font-size: 18px;" aria-hidden="true">inventory_2</i>
                                             طلب قطع الغيار
                                         </span>
                                         <span class="badge badge-light border text-dark">{{ summary.status }}</span>
                                     </div>
                                     <div class="row text-right">
-                                        <div class="col-6 col-lg-4 mb-1">
+                                        <div class="col-12 col-sm-6 col-lg-4 mb-1">
                                             <small class="text-muted d-block">رقم الطلب</small>
-                                            <strong dir="ltr">#{{ summary.request_id }}</strong>
+                                            <strong dir="ltr" class="text-break">#{{ summary.request_id }}</strong>
                                         </div>
-                                        <div class="col-6 col-lg-4 mb-1">
+                                        <div class="col-12 col-sm-6 col-lg-4 mb-1">
                                             <small class="text-muted d-block">نوع الطلب</small>
                                             <strong>{{ summary.request_type }}</strong>
                                         </div>
-                                        <div class="col-6 col-lg-4 mb-1">
+                                        <div class="col-12 col-sm-6 col-lg-4 mb-1">
                                             <small class="text-muted d-block">عدد القطع</small>
                                             <strong>{{ summary.parts_count }}</strong>
                                         </div>
@@ -640,21 +262,23 @@
                                     {% endif %}
                                     {% if object.latest_spare_part %}
                                         <div class="d-none" aria-hidden="true">
-                                            <table class="spare-parts-table">
-                                                <tbody>
-                                                    {% for spare_part in object.latest_spare_part.spare_parts.all %}
-                                                        <tr data-part-id="{{ spare_part.pk }}">
-                                                            <td>{{ spare_part.part_name }}</td>
-                                                            <td>{{ spare_part.quantity }}</td>
-                                                            <td>{% if spare_part.is_rejected %}مرفوضة{% else %}قيد التعميد{% endif %}</td>
-                                                        </tr>
-                                                    {% endfor %}
-                                                </tbody>
-                                            </table>
+                                            <div class="table-responsive">
+                                                <table class="spare-parts-table">
+                                                    <tbody>
+                                                        {% for spare_part in object.latest_spare_part.spare_parts.all %}
+                                                            <tr data-part-id="{{ spare_part.pk }}">
+                                                                <td>{{ spare_part.part_name }}</td>
+                                                                <td>{{ spare_part.quantity }}</td>
+                                                                <td>{% if spare_part.is_rejected %}مرفوضة{% else %}قيد التعميد{% endif %}</td>
+                                                            </tr>
+                                                        {% endfor %}
+                                                    </tbody>
+                                                </table>
+                                            </div>
                                         </div>
                                     {% endif %}
                                     {% if summary.description %}
-                                        <p class="font-weight-bold text-darkk h6 small mb-0 mt-2">{{ summary.description|truncatechars:100 }}</p>
+                                        <p class="font-weight-bold text-dark text-break h6 small mb-0 mt-2">{{ summary.description|truncatechars:100 }}</p>
                                     {% endif %}
 
                                     <div class="workflow-responsible-box {% if approval.is_complete %}is-complete{% elif not approval.is_current_pending %}is-muted{% endif %}">
@@ -672,7 +296,7 @@
                                     </div>
                                     <div class="workflow-responsible-box bg-warning">
                                         <span class="font-weight-bold">
-                                            <i class="material-icons align-middle ml-1" style="font-size: 18px;">warning</i>
+                                            <i class="material-icons align-middle ml-1" style="font-size: 18px;" aria-hidden="true">warning</i>
                                             تنويه 
                                         </span>
                                         {% if summary.is_accepted_all_part_or_some_none == 0 %}
@@ -695,7 +319,7 @@
                             {% endwith %}
                         {% else %}
                             <div class="maintenance-neutral-note">
-                                <i class="material-icons align-middle ml-1" style="font-size: 16px;">inventory_2</i>
+                                <i class="material-icons align-middle ml-1" style="font-size: 16px;" aria-hidden="true">inventory_2</i>
                                 لا يوجد طلب قطع غيار لهذا الطلب
                             </div>
                         {% endif %}
@@ -703,14 +327,14 @@
                         {% if object.achievement_report_summary %}
                             {% with summary=object.achievement_report_summary approval=object.achievement_report_summary.approval %}
                                 <div class="maintenance-summary-section">
-                                    <div class="maintenance-summary-title">
+                                    <div class="maintenance-summary-title flex-wrap">
                                         <span>
-                                            <i class="material-icons align-middle text-success ml-1" style="font-size: 18px;">task_alt</i>
+                                            <i class="material-icons align-middle text-success ml-1" style="font-size: 18px;" aria-hidden="true">task_alt</i>
                                             تقرير الإنجاز
                                         </span>
                                         <span class="badge badge-light border text-dark">{{ summary.status }}</span>
                                     </div>
-                                    <p class="mb-2 font-weight-bold text-dark">{{ summary.summary|default:"لا يوجد وصف لتقرير الإنجاز."|truncatechars:110 }}</p>
+                                    <p class="mb-2 font-weight-bold text-dark text-break">{{ summary.summary|default:"لا يوجد وصف لتقرير الإنجاز."|truncatechars:110 }}</p>
                                     <div class="workflow-responsible-box {% if approval.is_complete %}is-complete{% elif not approval.is_current_pending %}is-muted{% endif %}">
                                         <small class="text-muted d-block mb-1">{{ approval.responsible_message }}</small>
                                         {% if approval.is_current_pending %}
@@ -740,7 +364,7 @@
                             {% endwith %}
                         {% else %}
                             <div class="maintenance-neutral-note">
-                                <i class="material-icons align-middle ml-1" style="font-size: 16px;">assignment</i>
+                                <i class="material-icons align-middle ml-1" style="font-size: 16px;" aria-hidden="true">assignment</i>
                                 لم يتم رفع تقرير إنجاز بعد
                             </div>
                         {% endif %}
@@ -758,7 +382,7 @@
                             {% if object.latest_action_summary.is_delegated %}
                                 <small class="text-warning d-block">نيابة عن: {{ object.latest_action_summary.delegated_for_job_title }}</small>
                             {% endif %}
-                            <small class="text-muted d-block">{{ object.latest_action_summary.created_at|date:"Y-m-d H:i" }}</small>
+                            <small class="text-muted d-block text-break" dir="ltr">{{ object.latest_action_summary.created_at|date:"Y-m-d H:i" }}</small>
                         </div>
                     {% endif %}
 
@@ -767,7 +391,7 @@
                         <div class="maintenance-info-grid">
                             <div class="maintenance-info-item">
                                 <span class="maintenance-info-label">رقم الطلب</span>
-                                <span class="maintenance-info-value" dir="ltr">#{{ object.id }}</span>
+                                <span class="maintenance-info-value text-break" dir="ltr">#{{ object.id }}</span>
                             </div>
                             <div class="maintenance-info-item">
                                 <span class="maintenance-info-label">الموقع</span>
@@ -797,11 +421,11 @@
                             </div>
                             <div class="maintenance-info-item">
                                 <span class="maintenance-info-label">تاريخ الإنشاء</span>
-                                <span class="maintenance-info-value">{{ object.created_at|date:"Y-m-d H:i" }}</span>
+                                <span class="maintenance-info-value text-break" dir="ltr">{{ object.created_at|date:"Y-m-d H:i" }}</span>
                             </div>
                             <div class="maintenance-info-item">
                                 <span class="maintenance-info-label">آخر تحديث</span>
-                                <span class="maintenance-info-value">{{ object.updated_at|date:"Y-m-d H:i" }}</span>
+                                <span class="maintenance-info-value text-break" dir="ltr">{{ object.updated_at|date:"Y-m-d H:i" }}</span>
                             </div>
                         </div>
                     </div>
@@ -809,7 +433,7 @@
 
                 <div class="card-footer maintenance-card-footer" dir="rtl">
                     <div class="maintenance-card-actions">
-                        <div class="maintenance-action-row">
+                        <div class="maintenance-action-row d-flex flex-wrap gap-2">
                             {% if object.can_approve_spare_part_from_card and object.latest_spare_part %}
                                 {% for approval_action in object.spare_part_approval_actions %}
                                     <button type="button"
@@ -831,7 +455,7 @@
                                             data-required-level="{{ approval_action.required_level }}"
                                             data-required-job-title="{{ approval_action.required_job_title }}"
                                             data-required-employee-names="{{ approval_action.required_employee_names_text }}">
-                                        <i class="fa fa-check ml-1"></i>
+                                        <i class="fa fa-check ml-1" aria-hidden="true"></i>
                                         {{ approval_action.button_label }}
                                     </button>
                                 {% endfor %}
@@ -843,7 +467,7 @@
                                         data-bs-target="#partialRejectModal"
                                         data-request-id="{{ object.latest_spare_part.pk }}"
                                         data-action-url="{% url 'spare_part_reject_from_card' object.latest_spare_part.pk %}">
-                                    <i class="fa fa-adjust ml-1"></i>
+                                    <i class="fa fa-adjust ml-1" aria-hidden="true"></i>
                                     {{ object.spare_part_partial_reject_action_label|default:"قبول الطلب ورفض بعض القطع" }}
                                 </button>
                                 <button type="button"
@@ -852,7 +476,7 @@
                                         data-target="#rejectSparePartFromCard{{ object.latest_spare_part.pk }}"
                                         aria-expanded="false"
                                         aria-controls="rejectSparePartFromCard{{ object.latest_spare_part.pk }}">
-                                    <i class="fa fa-times ml-1"></i>
+                                    <i class="fa fa-times ml-1" aria-hidden="true"></i>
                                     رفض قطع الغيار
                                 </button>
                             {% endif %}
@@ -862,14 +486,14 @@
                                         data-toggle="modal"
                                         data-target="#approveModal"
                                         data-request-id="{{ object.pk }}">
-                                    <i class="material-icons" style="font-size: 16px;">check</i>
+                                    <i class="material-icons" style="font-size: 16px;" aria-hidden="true">check</i>
                                     قبول
                                 </button>
                                 <button type="button" class="btn btn-danger btn-sm open-reject-modal"
                                         data-toggle="modal"
                                         data-target="#reject-request"
                                         data-request-id="{{ object.pk }}">
-                                    <i class="material-icons" style="font-size: 16px;">close</i>
+                                    <i class="material-icons" style="font-size: 16px;" aria-hidden="true">close</i>
                                     رفض
                                 </button>
                             {% elif permissions.is_engineer and object.status == 'assigned' and object.is_assigned_to_current_user %}
@@ -877,7 +501,7 @@
                                     {% csrf_token %}
                                     <input type="hidden" name="action" value="accept_assignment">
                                     <button type="submit" class="btn btn-success btn-sm">
-                                        <i class="material-icons" style="font-size: 16px;">check</i>
+                                        <i class="material-icons" style="font-size: 16px;" aria-hidden="true">check</i>
                                         قبول التكليف
                                     </button>
                                 </form>
@@ -885,7 +509,7 @@
                                     {% csrf_token %}
                                     <input type="hidden" name="action" value="reject_assignment">
                                     <button type="submit" class="btn btn-danger btn-sm">
-                                        <i class="material-icons" style="font-size: 16px;">close</i>
+                                        <i class="material-icons" style="font-size: 16px;" aria-hidden="true">close</i>
                                         رفض التكليف
                                     </button>
                                 </form>
@@ -895,13 +519,13 @@
                                             data-toggle="modal"
                                             data-target="#formModal"
                                             data-request-id="{{ object.pk }}">
-                                        <i class="material-icons" style="font-size: 16px;">build</i>
+                                        <i class="material-icons" style="font-size: 16px;" aria-hidden="true">build</i>
                                         طلب قطع
                                     </button>
                                 {% endif %}
                                 {% if object.can_edit_rejected_spare_part %}
                                     <a href="{% url 'spare_part_update' object.latest_spare_part.pk %}" class="btn btn-warning btn-sm">
-                                        <i class="material-icons" style="font-size: 16px;">edit</i>
+                                        <i class="material-icons" style="font-size: 16px;" aria-hidden="true">edit</i>
                                         تعديل القطع
                                     </a>
                                 {% endif %}
@@ -910,7 +534,7 @@
                                             data-toggle="modal"
                                             data-target="#model-report-request"
                                             data-request-id="{{ object.pk }}">
-                                        <i class="material-icons" style="font-size: 16px;">check</i>
+                                        <i class="material-icons" style="font-size: 16px;" aria-hidden="true">check</i>
                                         تقرير إنجاز
                                     </button>
                                 {% endif %}
@@ -937,7 +561,7 @@
                                             data-required-level="{{ approval_action.required_level }}"
                                             data-required-job-title="{{ approval_action.required_job_title }}"
                                             data-required-employee-names="{{ approval_action.required_employee_names_text }}">
-                                        <i class="material-icons" style="font-size: 16px;">check</i>
+                                        <i class="material-icons" style="font-size: 16px;" aria-hidden="true">check</i>
                                         {{ approval_action.button_label }}
                                     </button>
                                 {% endfor %}
@@ -945,13 +569,13 @@
                                         data-toggle="modal"
                                         data-target="#reject-report-request"
                                         data-request-id="{{ object.pk }}">
-                                    <i class="material-icons" style="font-size: 16px;">close</i>
+                                    <i class="material-icons" style="font-size: 16px;" aria-hidden="true">close</i>
                                     رفض التقرير
                                 </button>
                             {% endif %}
 
                             <a href="{% url 'request_maintenance_details' object.pk %}" class="btn btn-primary btn-sm">
-                                <i class="material-icons" style="font-size: 16px;">open_in_new</i>
+                                <i class="material-icons" style="font-size: 16px;" aria-hidden="true">open_in_new</i>
                                 التفاصيل
                             </a>
 
@@ -962,13 +586,13 @@
                                     </button>
                                     <div class="dropdown-menu dropdown-menu-right text-right" aria-labelledby="maintenanceActions{{ object.pk }}">
                                         <a href="{% url 'request_edit' object.pk %}" class="dropdown-item">
-                                            <i class="material-icons align-middle ml-1" style="font-size: 16px;">edit</i>
+                                            <i class="material-icons align-middle ml-1" style="font-size: 16px;" aria-hidden="true">edit</i>
                                             تعديل
                                         </a>
                                         <form method="POST" action="{% url 'request_delete' object.pk %}">
                                             {% csrf_token %}
-                                            <button type="submit" class="dropdown-item text-danger" onclick="return confirm('هل أنت متأكد من حذف طلب الصيانة؟');">
-                                                <i class="material-icons align-middle ml-1" style="font-size: 16px;">delete</i>
+                                            <button type="button" class="dropdown-item text-danger" onclick="return confirmDelete(this, 'هل أنت متأكد من حذف طلب الصيانة (#{{ object.id }})؟');">
+                                                <i class="material-icons align-middle ml-1" style="font-size: 16px;" aria-hidden="true">delete</i>
                                                 حذف
                                             </button>
                                         </form>
@@ -981,8 +605,8 @@
                             <div class="collapse mt-2" id="rejectSparePartFromCard{{ object.latest_spare_part.pk }}">
                                 <form action="{% url 'spare_part_reject_from_card' object.latest_spare_part.pk %}" method="POST" class="border rounded p-2 bg-white text-right">
                                     {% csrf_token %}
-                                    <label class="font-weight-bold mb-1 small">سبب الرفض</label>
-                                    <textarea name="cause" class="form-control mb-2" rows="2" required placeholder="اكتب سبب رفض طلب قطع الغيار"></textarea>
+                                    <label for="reject-spare-part-cause-{{ object.latest_spare_part.pk }}" class="font-weight-bold mb-1 small">سبب الرفض <span class="text-danger">*</span></label>
+                                    <textarea id="reject-spare-part-cause-{{ object.latest_spare_part.pk }}" name="cause" class="form-control mb-2" rows="2" required placeholder="اكتب سبب رفض طلب قطع الغيار"></textarea>
                                     <button type="submit" class="btn btn-danger btn-sm mb-0">تأكيد الرفض</button>
                                 </form>
                             </div>
@@ -995,7 +619,7 @@
         {% empty %}
         <div class="col-12 text-center py-5">
             <div class="card shadow-sm border-0 p-5" style="border-radius: 12px; background: #fff;">
-                <i class="material-icons text-muted" style="font-size: 56px;">folder_open</i>
+                <i class="material-icons text-muted" style="font-size: 56px;" aria-hidden="true">folder_open</i>
                 <h5 class="text-muted mt-3 font-weight-bold">لا توجد طلبات صيانة نشطة حالياً</h5>
                 <p class="text-muted small">الطلبات المكتملة والمرفوضة تظهر في سجل طلبات الصيانة.</p>
             </div>
@@ -1008,7 +632,7 @@
 
     {% if is_paginated %}
         <nav aria-label="صفحات طلبات الصيانة" class="mt-3">
-            <ul class="pagination justify-content-center">
+            <ul class="pagination justify-content-center flex-wrap gap-1">
                 {% if page_obj.has_previous %}
                     <li class="page-item">
                         <a class="page-link" href="?{% if filter_query_string %}{{ filter_query_string }}&{% endif %}page={{ page_obj.previous_page_number }}">السابق</a>
@@ -1037,11 +661,11 @@
     <div class="modal fade" id="approveModal" tabindex="-1" role="dialog" aria-labelledby="approveModalLabel" aria-hidden="true">
         <div class="modal-dialog modal-dialog-centered" role="document">
             <div class="modal-content" dir="rtl" style="text-align: right;">
-                <div class="modal-header" style="border-bottom: 1px solid #eee; display: flex; justify-content: space-between; align-items: center;">
+                <div class="modal-header d-flex flex-wrap justify-content-between align-items-center gap-2" style="border-bottom: 1px solid #eee;">
                     <h5 class="modal-title" id="approveModalLabel" style="font-weight: bold; color: #333;">
-                        <i class="material-icons" style="vertical-align: middle; color: #4caf50;">person_add</i>  قبول الطلب وتعيين المهندس
+                        <i class="material-icons" style="vertical-align: middle; color: #4caf50;" aria-hidden="true">person_add</i>  قبول الطلب وتعيين المهندس
                     </h5>
-                    <button type="button" class="close" data-dismiss="modal" aria-label="Close" style="margin: 0; padding: 0;">
+                    <button type="button" class="close" data-dismiss="modal" aria-label="إغلاق" title="إغلاق" style="margin: 0; padding: 0;">
                         <span aria-hidden="true">&times;</span>
                     </button>
                 </div>
@@ -1050,7 +674,7 @@
                     {% csrf_token %}
                     <div class="modal-body" style="padding: 20px;">
                         <div class="form-group bmd-form-group">
-                            <label class="bmd-label-floating" style="font-size: 14px; margin-bottom: 10px; display: block; color: #555;">اختر الفني أو المهندس المسؤول عن التنفيذ:</label>
+                            <label for="engineerSelect" class="bmd-label-floating" style="font-size: 14px; margin-bottom: 10px; display: block; color: #555;">اختر الفني أو المهندس المسؤول عن التنفيذ: <span class="text-danger">*</span></label>
                             <select name="assigned_to" id="engineerSelect" class="form-control" style="background: #fff; border: 1px solid #d2d2d2; border-radius: 4px; padding: 5px 10px;" required>
                                 <option value="" disabled selected>-- الرجاء اختيار مهندس صيانة --</option>
                                 {% for engineer in engineers %}
@@ -1059,7 +683,7 @@
                             </select>
                         </div>
                     </div>
-                    <div class="modal-footer" style="border-top: 1px solid #eee;">
+                    <div class="modal-footer d-flex flex-wrap gap-2" style="border-top: 1px solid #eee;">
                         <button type="button" class="btn btn-secondary" data-dismiss="modal">إلغاء</button>
                         <button type="submit" class="btn btn-success">تأكيد التعيين والقبول</button>
                     </div>
@@ -1069,19 +693,19 @@
     </div>
 
 
-    <div class="modal fade" id="reject-request" tabindex="-1" role="dialog" aria-labelledby="engineerReportModalLabel" aria-hidden="true">
+    <div class="modal fade" id="reject-request" tabindex="-1" role="dialog" aria-labelledby="rejectRequestModalLabel" aria-hidden="true">
         <div class="modal-dialog modal-dialog-centered modal-lg" role="document"> 
             <div class="modal-content" dir="rtl" style="text-align: right; border-radius: 8px; box-shadow: 0 10px 30px rgba(0,0,0,0.2); border: none;">
                 
-                <div class="modal-header" style="border-bottom: 1px solid #f0f0f0; padding: 15px 24px; display: flex; justify-content: space-between; align-items: center; background-color: #fafafa; border-top-left-radius: 8px; border-top-right-radius: 8px;">
-                    <h5 class="modal-title" id="engineerReportModalLabel" style="font-weight: bold; color: #2c3e50; margin-right: 14px;; display: flex; align-items: center; gap: 8px;">
-                        <i class="material-icons" style="color: #00bcd4; font-size: 24px;">assignment</i>
+                <div class="modal-header d-flex flex-wrap justify-content-between align-items-center gap-2" style="border-bottom: 1px solid #f0f0f0; padding: 15px 24px; background-color: #fafafa; border-top-left-radius: 8px; border-top-right-radius: 8px;">
+                    <h5 class="modal-title" id="rejectRequestModalLabel" style="font-weight: bold; color: #2c3e50; margin-right: 14px; display: flex; align-items: center; gap: 8px;">
+                        <i class="material-icons" style="color: #00bcd4; font-size: 24px;" aria-hidden="true">assignment</i>
                         
                             
                         <span>رفض الطلب</span>
                     </h5>
 
-                    <button type="button" class="close" data-dismiss="modal" aria-label="Close" style="margin: 0; padding: 0; color: #aaa;">
+                    <button type="button" class="close" data-dismiss="modal" aria-label="إغلاق" title="إغلاق" style="margin: 0; padding: 0; color: #aaa;">
                         <span aria-hidden="true" style="font-size: 28px;">&times;</span>
                     </button>
                 </div>
@@ -1093,11 +717,11 @@
                         
                         <div class="row">
                             <div class="col-md-12">
-                                <div class="form-group" style="background-color: #f8f9fa; padding: 12px 20px; border-radius: 6px; border: 1px dashed #00bcd4;  margin-bottom: 20px;">
-                                    <label  style="font-weight: bold; color: #555; margin: 0; font-size: 14px;  " >
-                                    رقم طلب الصيانة الحالي <i class="material-icons" style="vertical-align: middle; font-size: 18px; color: #777;">build</i> 
+                                <div class="form-group d-flex flex-wrap align-items-center justify-content-between gap-2" style="background-color: #f8f9fa; padding: 12px 20px; border-radius: 6px; border: 1px dashed #00bcd4; margin-bottom: 20px;">
+                                    <label for="reject_display_request_id" style="font-weight: bold; color: #555; margin: 0; font-size: 14px;">
+                                    رقم طلب الصيانة الحالي <i class="material-icons" style="vertical-align: middle; font-size: 18px; color: #777;" aria-hidden="true">build</i> 
                                     </label>
-                                    <input type="text" id="display_request_id" class="form-control" readonly 
+                                    <input type="text" id="reject_display_request_id" class="form-control" dir="ltr" readonly 
                                         style="width: 100px; text-align: center; font-weight: bold; font-size: 16px; color: #00bcd4; background: #ffffff; border: 1px solid #d2d2d2; border-radius: 4px; height: 35px; box-shadow: none; cursor: not-allowed;">
                                 </div>
                             </div>
@@ -1106,8 +730,8 @@
                         <div class="django-form-fields" style="margin-top: 10px;">
                             {% if permissions.can_approve_maintenance %}
                                 <div class="col-md-12 form-controle">
-                                    <label for="cause">سبب الرفض</label>
-                                    <input type="text" class="form-control" rows="3" name="cause" placeholder="سبب الرفض" required >
+                                    <label for="cause">سبب الرفض <span class="text-danger">*</span></label>
+                                    <input id="cause" type="text" class="form-control" name="cause" placeholder="سبب الرفض" required>
                                 </div>
 
 
@@ -1118,10 +742,10 @@
                         
                     </div>
                     
-                    <div class="modal-footer" style="border-top: 1px solid #f0f0f0; padding: 15px 24px; background-color: #fafafa; border-bottom-left-radius: 8px; border-bottom-right-radius: 8px;">
+                    <div class="modal-footer d-flex flex-wrap gap-2" style="border-top: 1px solid #f0f0f0; padding: 15px 24px; background-color: #fafafa; border-bottom-left-radius: 8px; border-bottom-right-radius: 8px;">
                         <button type="button" class="btn btn-secondary btn-round" data-dismiss="modal" style="margin-left: 8px; padding: 10px 24px;">إلغاء</button>
                         <button type="submit" class="btn btn-danger btn-round" style="padding: 10px 24px; font-weight: bold;">
-                            <i class="material-icons" style="font-size: 16px; vertical-align: middle; margin-left: 5px;">send</i> تأكيد
+                            <i class="material-icons" style="font-size: 16px; vertical-align: middle; margin-left: 5px;" aria-hidden="true">send</i> تأكيد
                         </button>
                     </div>
                 </form>
@@ -1136,12 +760,12 @@
     <div class="modal fade" id="reject-report-request" tabindex="-1" role="dialog" aria-labelledby="rejectReportModalLabel" aria-hidden="true">
         <div class="modal-dialog modal-dialog-centered modal-lg" role="document">
             <div class="modal-content" dir="rtl" style="text-align: right; border-radius: 8px; box-shadow: 0 10px 30px rgba(0,0,0,0.2); border: none;">
-                <div class="modal-header" style="border-bottom: 1px solid #f0f0f0; padding: 15px 24px; display: flex; justify-content: space-between; align-items: center; background-color: #fafafa;">
+                <div class="modal-header d-flex flex-wrap justify-content-between align-items-center gap-2" style="border-bottom: 1px solid #f0f0f0; padding: 15px 24px; background-color: #fafafa;">
                     <h5 class="modal-title" id="rejectReportModalLabel" style="font-weight: bold; color: #2c3e50;">
-                        <i class="material-icons" style="color: #f44336; font-size: 24px;">assignment_late</i>
+                        <i class="material-icons" style="color: #f44336; font-size: 24px;" aria-hidden="true">assignment_late</i>
                         <span>رفض تقرير الإنجاز</span>
                     </h5>
-                    <button type="button" class="close" data-dismiss="modal" aria-label="Close" style="margin: 0; padding: 0;">
+                    <button type="button" class="close" data-dismiss="modal" aria-label="إغلاق" title="إغلاق" style="margin: 0; padding: 0;">
                         <span aria-hidden="true">&times;</span>
                     </button>
                 </div>
@@ -1150,14 +774,14 @@
                     <input type="hidden" name="action" value="reject_report">
                     <div class="modal-body" style="padding: 24px;">
                         <div class="form-group">
-                            <label for="report-reject-cause" class="font-weight-bold">سبب رفض التقرير</label>
+                            <label for="report-reject-cause" class="font-weight-bold">سبب رفض التقرير <span class="text-danger">*</span></label>
                             <textarea id="report-reject-cause" class="form-control" rows="3" name="cause" placeholder="سبب الرفض" required></textarea>
                         </div>
                     </div>
-                    <div class="modal-footer" style="border-top: 1px solid #f0f0f0;">
+                    <div class="modal-footer d-flex flex-wrap gap-2" style="border-top: 1px solid #f0f0f0;">
                         <button type="button" class="btn btn-secondary btn-round" data-dismiss="modal">إلغاء</button>
                         <button type="submit" class="btn btn-danger btn-round">
-                            <i class="material-icons" style="font-size: 16px; vertical-align: middle; margin-left: 5px;">send</i> تأكيد الرفض
+                            <i class="material-icons" style="font-size: 16px; vertical-align: middle; margin-left: 5px;" aria-hidden="true">send</i> تأكيد الرفض
                         </button>
                     </div>
                 </form>
@@ -1170,34 +794,34 @@
 
 
 {% if permissions.can_add_maintenance  %}
-    <div class="modal fade" id="ModalAddNRMaintenance" tabindex="-1" role="dialog" aria-labelledby="engineerReportModalLabel" aria-hidden="true">
+    <div class="modal fade" id="ModalAddNRMaintenance" tabindex="-1" role="dialog" aria-labelledby="addNRMaintenanceModalLabel" aria-hidden="true">
         <div class="modal-dialog modal-dialog-centered modal-lg" role="document"> 
             <div class="modal-content" dir="rtl" style="text-align: right; border-radius: 8px; box-shadow: 0 10px 30px rgba(0,0,0,0.2); border: none;">
                 
-                <div class="modal-header" style="border-bottom: 1px solid #f0f0f0; padding: 15px 24px; display: flex; justify-content: space-between; align-items: center; background-color: #fafafa; border-top-left-radius: 8px; border-top-right-radius: 8px;">
-                    <h5 class="modal-title" id="engineerReportModalLabel" style="font-weight: bold; color: #2c3e50; margin-right: 14px; display: flex; align-items: center; gap: 8px;">
-                        <i class="material-icons" style="color: #00bcd4; font-size: 24px;">build</i>
+                <div class="modal-header d-flex flex-wrap justify-content-between align-items-center gap-2" style="border-bottom: 1px solid #f0f0f0; padding: 15px 24px; background-color: #fafafa; border-top-left-radius: 8px; border-top-right-radius: 8px;">
+                    <h5 class="modal-title" id="addNRMaintenanceModalLabel" style="font-weight: bold; color: #2c3e50; margin-right: 14px; display: flex; align-items: center; gap: 8px;">
+                        <i class="material-icons" style="color: #00bcd4; font-size: 24px;" aria-hidden="true">build</i>
                         
                             
                         <span> اضافة طلب صيانة جديد</span>
                     </h5>
-                    <button type="button" class="close" data-dismiss="modal" aria-label="Close" style="margin: 0; padding: 0; color: #aaa;">
+                    <button type="button" class="close" data-dismiss="modal" aria-label="إغلاق" title="إغلاق" style="margin: 0; padding: 0; color: #aaa;">
                         <span aria-hidden="true" style="font-size: 28px;">&times;</span>
                     </button>
                 </div>
                 
-                <form id="form-modal" method="POST" action="{% url "request_create" %}">
+                <form id="add-nr-maintenance-form" method="POST" action="{% url "request_create" %}">
                     {% csrf_token %}
                     
                     <div class="modal-body" style="padding: 24px;">
                         
-                        <div  class="django-form-fields" style="background-color: #f8f9fa; padding: 12px 20px; border-radius: 6px; border: 1px dashed #00bcd4;" >
+                        <div class="django-form-fields" style="background-color: #f8f9fa; padding: 12px 20px; border-radius: 6px; border: 1px dashed #00bcd4;">
 
-                            <label class="d-block" style="font-weight: bold; color: #555; margin-top: -10px; margin-bottom: 10px; font-size: 14px;  "  >
-                                <i class="material-icons"  style="vertical-align: middle; font-size: 18px; color: #777;">person_add</i>
+                            <span class="d-block" style="font-weight: bold; color: #555; margin-bottom: 10px; font-size: 14px;">
+                                <i class="material-icons" style="vertical-align: middle; font-size: 18px; color: #777;" aria-hidden="true">person_add</i>
                                 مقدم الطلب
-                            </label>
-                            <p class="h4 text-dark">{{ request.user.get_full_name|default:request.user.username }}</p>
+                            </span>
+                            <p class="h4 text-dark mb-0">{{ request.user.get_full_name|default:request.user.username }}</p>
 
                         </div>
 
@@ -1214,10 +838,10 @@
                         
                     </div>
                     
-                    <div class="modal-footer" style="border-top: 1px solid #f0f0f0; padding: 15px 24px; background-color: #fafafa; border-bottom-left-radius: 8px; border-bottom-right-radius: 8px;">
+                    <div class="modal-footer d-flex flex-wrap gap-2" style="border-top: 1px solid #f0f0f0; padding: 15px 24px; background-color: #fafafa; border-bottom-left-radius: 8px; border-bottom-right-radius: 8px;">
                         <button type="button" class="btn btn-secondary btn-round" data-dismiss="modal" style="margin-left: 8px; padding: 10px 24px;">إلغاء</button>
                         <button type="submit" class="btn btn-primary btn-round" style="padding: 10px 24px; font-weight: bold;">
-                            <i class="material-icons" style="font-size: 16px; vertical-align: middle; margin-left: 5px;">send</i> إرسال الطلب
+                            <i class="material-icons" style="font-size: 16px; vertical-align: middle; margin-left: 5px;" aria-hidden="true">send</i> إرسال الطلب
                         </button>
                     </div>
                 </form>
@@ -1235,14 +859,14 @@
         <div class="modal-dialog modal-dialog-centered modal-lg" role="document"> 
             <div class="modal-content" dir="rtl" style="text-align: right; border-radius: 8px; box-shadow: 0 10px 30px rgba(0,0,0,0.2); border: none;">
                 
-                <div class="modal-header" style="border-bottom: 1px solid #f0f0f0; padding: 15px 24px; display: flex; justify-content: space-between; align-items: center; background-color: #fafafa; border-top-left-radius: 8px; border-top-right-radius: 8px;">
+                <div class="modal-header d-flex flex-wrap justify-content-between align-items-center gap-2" style="border-bottom: 1px solid #f0f0f0; padding: 15px 24px; background-color: #fafafa; border-top-left-radius: 8px; border-top-right-radius: 8px;">
                     <h5 class="modal-title" id="engineerReportModalLabel" style="font-weight: bold; color: #2c3e50; margin-right: 14px; display: flex; align-items: center; gap: 8px;">
-                        <i class="material-icons" style="color: #00bcd4; font-size: 24px;">assignment</i>
+                        <i class="material-icons" style="color: #00bcd4; font-size: 24px;" aria-hidden="true">assignment</i>
                         
                             
                         <span>تحديث حالة الطلب وتقديم التقرير</span>
                     </h5>
-                    <button type="button" class="close" data-dismiss="modal" aria-label="Close" style="margin: 0; padding: 0; color: #aaa;">
+                    <button type="button" class="close" data-dismiss="modal" aria-label="إغلاق" title="إغلاق" style="margin: 0; padding: 0; color: #aaa;">
                         <span aria-hidden="true" style="font-size: 28px;">&times;</span>
                     </button>
                 </div>
@@ -1254,11 +878,11 @@
                         
                         <div class="row">
                             <div class="col-md-12">
-                                <div class="form-group" style="background-color: #f8f9fa; padding: 12px 20px; border-radius: 6px; border: 1px dashed #00bcd4; display: flex; align-items: center;  justify-content: space-between; margin-bottom: 20px;">
-                                    <label  style="font-weight: bold; color: #555; margin: 0; font-size: 14px;  ">
-                                    رقم طلب الصيانة الحالي <i class="material-icons" style="vertical-align: middle; font-size: 18px; color: #777;">fingerprint</i> 
+                                <div class="form-group d-flex flex-wrap align-items-center justify-content-between gap-2" style="background-color: #f8f9fa; padding: 12px 20px; border-radius: 6px; border: 1px dashed #00bcd4; margin-bottom: 20px;">
+                                    <label for="display_request_id" style="font-weight: bold; color: #555; margin: 0; font-size: 14px;">
+                                    رقم طلب الصيانة الحالي <i class="material-icons" style="vertical-align: middle; font-size: 18px; color: #777;" aria-hidden="true">fingerprint</i> 
                                     </label>
-                                    <input type="text" id="display_request_id" class="form-control" readonly 
+                                    <input type="text" id="display_request_id" class="form-control" dir="ltr" readonly 
                                         style="width: 100px; text-align: center; font-weight: bold; font-size: 16px; color: #00bcd4; background: #ffffff; border: 1px solid #d2d2d2; border-radius: 4px; height: 35px; box-shadow: none; cursor: not-allowed;">
                                 </div>
                             </div>
@@ -1270,7 +894,7 @@
 
                                 {{ formRSPart.as_p }}
                                 <hr>
-                                <div class="d-flex justify-content-between align-items-center mb-3">
+                                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
                                     <h4 class="font-weight-bold mb-0">قطع الغيار المطلوبة</h4>
                                     <button type="button" id="add-spare-part" class="btn btn-primary btn-sm mb-0">
                                         <span aria-hidden="true">+</span> إضافة قطعة
@@ -1285,23 +909,23 @@
                                 <div id="spare-parts-forms">
                                     {% for spare_part_form in formRSParts %}
                                         <div class="spare-part-form-row border rounded p-3 mb-3" data-new-row="{% if spare_part_form.instance.pk %}false{% else %}true{% endif %}">
-                                            <div class="text-left " style="margin-bottom: 16px; margin-top: -10px;">
-                                                <button type="button" class="btn btn-white btn-sm remove-spare-part" style="padding:0; " aria-label="حذف قطعة الغيار">
-                                                        <i class="material-icons text-danger" style="font-size: 22px; margin-left: 4px;">delete</i>
+                                            <div class="text-left" style="margin-bottom: 16px; margin-top: -10px;">
+                                                <button type="button" class="btn btn-white btn-sm remove-spare-part" style="padding:0;" aria-label="حذف قطعة الغيار" title="حذف قطعة الغيار">
+                                                        <i class="material-icons text-danger" style="font-size: 22px; margin-left: 4px;" aria-hidden="true">delete</i>
                                                 </button>
                                             </div>
                                             {{ spare_part_form.id }}
                                             <span class="d-none">{{ spare_part_form.DELETE }}</span>
                                             {{ spare_part_form.non_field_errors }}
                                             <div class="row">
-                                                <div class="col-md-8">
+                                                <div class="col-12 col-md-8">
                                                     <div class="form-group">
                                                         {{ spare_part_form.part_name.label_tag }}
                                                         {{ spare_part_form.part_name }}
                                                         {{ spare_part_form.part_name.errors }}
                                                     </div>
                                                 </div>
-                                                <div class="col-md-4">
+                                                <div class="col-12 col-md-4">
                                                     <div class="form-group">
                                                         {{ spare_part_form.quantity.label_tag }}
                                                         {{ spare_part_form.quantity }}
@@ -1317,19 +941,19 @@
                                     <div class="spare-part-form-row border rounded p-3 mb-3" data-new-row="true">
                                         {{ formRSParts.empty_form.id }}
                                         <span class="d-none">{{ formRSParts.empty_form.DELETE }}</span>
-                                            <div class="text-left " style="margin-bottom: 16px; margin-top: -10px;">
-                                                <button type="button" class="btn btn-white btn-sm remove-spare-part" style="padding:0; " aria-label="حذف قطعة الغيار">
-                                                        <i class="material-icons text-danger" style="font-size: 22px; margin-left: 4px;">delete</i>
+                                            <div class="text-left" style="margin-bottom: 16px; margin-top: -10px;">
+                                                <button type="button" class="btn btn-white btn-sm remove-spare-part" style="padding:0;" aria-label="حذف قطعة الغيار" title="حذف قطعة الغيار">
+                                                        <i class="material-icons text-danger" style="font-size: 22px; margin-left: 4px;" aria-hidden="true">delete</i>
                                                 </button>
                                             </div>
                                         <div class="row">
-                                            <div class="col-md-8">
+                                            <div class="col-12 col-md-8">
                                                 <div class="form-group">
                                                     {{ formRSParts.empty_form.part_name.label_tag }}
                                                     {{ formRSParts.empty_form.part_name }}
                                                 </div>
                                             </div>
-                                            <div class="col-md-4">
+                                            <div class="col-12 col-md-4">
                                                 <div class="form-group">
                                                     {{ formRSParts.empty_form.quantity.label_tag }}
                                                     {{ formRSParts.empty_form.quantity }}
@@ -1346,10 +970,10 @@
                         
                     </div>
                     
-                    <div class="modal-footer" style="border-top: 1px solid #f0f0f0; padding: 15px 24px; background-color: #fafafa; border-bottom-left-radius: 8px; border-bottom-right-radius: 8px;">
+                    <div class="modal-footer d-flex flex-wrap gap-2" style="border-top: 1px solid #f0f0f0; padding: 15px 24px; background-color: #fafafa; border-bottom-left-radius: 8px; border-bottom-right-radius: 8px;">
                         <button type="button" class="btn btn-secondary btn-round" data-dismiss="modal" style="margin-left: 8px; padding: 10px 24px;">إلغاء</button>
                         <button type="submit" class="btn btn-primary btn-round" style="padding: 10px 24px; font-weight: bold;">
-                            <i class="material-icons" style="font-size: 16px; vertical-align: middle; margin-left: 5px;">send</i> إرسال الطلب
+                            <i class="material-icons" style="font-size: 16px; vertical-align: middle; margin-left: 5px;" aria-hidden="true">send</i> إرسال الطلب
                         </button>
                     </div>
                 </form>
@@ -1364,19 +988,19 @@
 {% if permissions.can_add_achievement_report %}
 
 
-    <div class="modal fade" id="model-report-request" tabindex="-1" role="dialog" aria-labelledby="engineerReportModalLabel" aria-hidden="true">
+    <div class="modal fade" id="model-report-request" tabindex="-1" role="dialog" aria-labelledby="reportRequestModalLabel" aria-hidden="true">
         <div class="modal-dialog modal-dialog-centered modal-lg" role="document"> 
             <div class="modal-content" dir="rtl" style="text-align: right; border-radius: 8px; box-shadow: 0 10px 30px rgba(0,0,0,0.2); border: none;">
                 
-                <div class="modal-header" style="border-bottom: 1px solid #f0f0f0; padding: 15px 24px; display: flex; justify-content: space-between; align-items: center; background-color: #fafafa; border-top-left-radius: 8px; border-top-right-radius: 8px;">
-                    <h5 class="modal-title" id="engineerReportModalLabel" style="font-weight: bold; color: #2c3e50; margin-right: 14px;; display: flex; align-items: center; gap: 8px;">
-                        <i class="material-icons" style="color: #00bcd4; font-size: 24px;">assignment</i>
+                <div class="modal-header d-flex flex-wrap justify-content-between align-items-center gap-2" style="border-bottom: 1px solid #f0f0f0; padding: 15px 24px; background-color: #fafafa; border-top-left-radius: 8px; border-top-right-radius: 8px;">
+                    <h5 class="modal-title" id="reportRequestModalLabel" style="font-weight: bold; color: #2c3e50; margin-right: 14px; display: flex; align-items: center; gap: 8px;">
+                        <i class="material-icons" style="color: #00bcd4; font-size: 24px;" aria-hidden="true">assignment</i>
                         
                             
                         <span>تقرير انجاز الطلب</span>
                     </h5>
 
-                    <button type="button" class="close" data-dismiss="modal" aria-label="Close" style="margin: 0; padding: 0; color: #aaa;">
+                    <button type="button" class="close" data-dismiss="modal" aria-label="إغلاق" title="إغلاق" style="margin: 0; padding: 0; color: #aaa;">
                         <span aria-hidden="true" style="font-size: 28px;">&times;</span>
                     </button>
                 </div>
@@ -1388,11 +1012,11 @@
                         
                         <div class="row">
                             <div class="col-md-12">
-                                <div class="form-group" style="background-color: #f8f9fa; padding: 12px 20px; border-radius: 6px; border: 1px dashed #00bcd4; display: flex; align-items: center;  justify-content: space-between; margin-bottom: 20px;">
-                                    <label  style="font-weight: bold; color: #555; margin: 0; font-size: 14px;  ">
-                                    رقم طلب الصيانة الحالي <i class="material-icons" style="vertical-align: middle; font-size: 18px; color: #777;">fingerprint</i> 
+                                <div class="form-group d-flex flex-wrap align-items-center justify-content-between gap-2" style="background-color: #f8f9fa; padding: 12px 20px; border-radius: 6px; border: 1px dashed #00bcd4; margin-bottom: 20px;">
+                                    <label for="report_display_request_id" style="font-weight: bold; color: #555; margin: 0; font-size: 14px;">
+                                    رقم طلب الصيانة الحالي <i class="material-icons" style="vertical-align: middle; font-size: 18px; color: #777;" aria-hidden="true">fingerprint</i> 
                                     </label>
-                                    <input type="text"  class="form-control display_request_id" readonly 
+                                    <input type="text" id="report_display_request_id" class="form-control display_request_id" dir="ltr" readonly 
                                         style="width: 100px; text-align: center; font-weight: bold; font-size: 16px; color: #00bcd4; background: #ffffff; border: 1px solid #d2d2d2; border-radius: 4px; height: 35px; box-shadow: none; cursor: not-allowed;">
                                 </div>
                             </div>
@@ -1401,8 +1025,8 @@
                         <div class="django-form-fields" style="margin-top: 10px;">
                             {% if permissions.can_add_achievement_report %}
                                 <div class="col-md-12 form-controle">
-                                    <label for="cause">تقرير الانجاز</label>
-                                    <input type="text" class="form-control" rows="3" name="complete_report" placeholder="وصف لما قمت بعمله" required >
+                                    <label for="complete_report">تقرير الإنجاز <span class="text-danger">*</span></label>
+                                    <input id="complete_report" type="text" class="form-control" name="complete_report" placeholder="وصف لما قمت بعمله" required>
                                 </div>
 
 
@@ -1413,10 +1037,10 @@
                         
                     </div>
                     
-                    <div class="modal-footer" style="border-top: 1px solid #f0f0f0; padding: 15px 24px; background-color: #fafafa; border-bottom-left-radius: 8px; border-bottom-right-radius: 8px;">
-                        <button type="button" class="btn btn-secondary btn-danger btn-round" data-dismiss="modal" style="margin-left: 8px; padding: 10px 24px;">إلغاء</button>
+                    <div class="modal-footer d-flex flex-wrap gap-2" style="border-top: 1px solid #f0f0f0; padding: 15px 24px; background-color: #fafafa; border-bottom-left-radius: 8px; border-bottom-right-radius: 8px;">
+                        <button type="button" class="btn btn-secondary btn-round" data-dismiss="modal" style="margin-left: 8px; padding: 10px 24px;">إلغاء</button>
                         <button type="submit" class="btn btn-success btn-round" style="padding: 10px 24px; font-weight: bold;">
-                            <i class="material-icons" style="font-size: 16px; vertical-align: middle; margin-left: 5px;">send</i> تأكيد
+                            <i class="material-icons" style="font-size: 16px; vertical-align: middle; margin-left: 5px;" aria-hidden="true">send</i> تأكيد
                         </button>
                     </div>
                 </form>
@@ -1433,12 +1057,12 @@
         <div class="modal-content" dir="rtl">
             <form id="partial-reject-form" method="POST" action="">
                 {% csrf_token %}
-                <div class="modal-header border-bottom">
+                <div class="modal-header border-bottom d-flex flex-wrap justify-content-between align-items-center gap-2">
                     <h5 class="modal-title font-weight-bold" id="partialRejectModalLabel">
-                        <i class="fa fa-adjust text-warning ml-1"></i>
+                        <i class="fa fa-adjust text-warning ml-1" aria-hidden="true"></i>
                         قبول الطلب ورفض بعض القطع
                     </h5>
-                    <button type="button" class="close" data-dismiss="modal" data-bs-dismiss="modal" aria-label="Close">
+                    <button type="button" class="close" data-dismiss="modal" data-bs-dismiss="modal" aria-label="إغلاق" title="إغلاق">
                         <span aria-hidden="true">&times;</span>
                     </button>
                 </div>
@@ -1448,15 +1072,15 @@
                     <div id="partial-reject-parts" class="border rounded p-2 mb-3"></div>
 
                     <div class="form-group mb-0">
-                        <label for="partial-reject-cause" class="font-weight-bold">سبب الرفض</label>
+                        <label for="partial-reject-cause" class="font-weight-bold">سبب الرفض <span class="text-danger">*</span></label>
                         <textarea id="partial-reject-cause" name="cause" class="form-control" rows="3" required placeholder="اكتب سبب رفض القطع المحددة"></textarea>
                     </div>
                 </div>
 
-                <div class="modal-footer">
+                <div class="modal-footer d-flex flex-wrap gap-2">
                     <button type="button" class="btn btn-secondary" data-dismiss="modal" data-bs-dismiss="modal">إلغاء العملية</button>
                     <button type="submit" class="btn btn-warning">
-                        <i class="fa fa-paper-plane ml-1"></i>
+                        <i class="fa fa-paper-plane ml-1" aria-hidden="true"></i>
                         إرسال
                     </button>
                 </div>
@@ -1470,12 +1094,12 @@
         <div class="modal-content" dir="rtl">
             <form id="reject-all-form" method="POST" action="">
                 {% csrf_token %}
-                <div class="modal-header border-bottom">
+                <div class="modal-header border-bottom d-flex flex-wrap justify-content-between align-items-center gap-2">
                     <h5 class="modal-title font-weight-bold" id="rejectAllModalLabel">
-                        <i class="fa fa-times-circle text-danger ml-1"></i>
+                        <i class="fa fa-times-circle text-danger ml-1" aria-hidden="true"></i>
                         رفض كل القطع
                     </h5>
-                    <button type="button" class="close" data-dismiss="modal" data-bs-dismiss="modal" aria-label="Close">
+                    <button type="button" class="close" data-dismiss="modal" data-bs-dismiss="modal" aria-label="إغلاق" title="إغلاق">
                         <span aria-hidden="true">&times;</span>
                     </button>
                 </div>
@@ -1485,15 +1109,15 @@
                         سيتم رفض طلب قطع الغيار بالكامل. الرجاء كتابة سبب الرفض.
                     </div>
                     <div class="form-group mb-0">
-                        <label for="reject-all-cause" class="font-weight-bold">سبب الرفض</label>
+                        <label for="reject-all-cause" class="font-weight-bold">سبب الرفض <span class="text-danger">*</span></label>
                         <textarea id="reject-all-cause" name="cause" class="form-control" rows="3" required placeholder="اكتب سبب رفض الطلب بالكامل"></textarea>
                     </div>
                 </div>
 
-                <div class="modal-footer">
+                <div class="modal-footer d-flex flex-wrap gap-2">
                     <button type="button" class="btn btn-secondary" data-dismiss="modal" data-bs-dismiss="modal">إلغاء العملية</button>
                     <button type="submit" class="btn btn-danger">
-                        <i class="fa fa-paper-plane ml-1"></i>
+                        <i class="fa fa-paper-plane ml-1" aria-hidden="true"></i>
                         إرسال
                     </button>
                 </div>
@@ -1582,7 +1206,7 @@ document.addEventListener("DOMContentLoaded", function() {
         var requestId = $(this).data('request-id');
         console.log("reject modal " + requestId)
         var actionUrl = "/maintenance/requests/" + requestId + "/reject/";
-        $('#display_request_id').val(requestId);
+        $('#reject_display_request_id').val(requestId);
         $('#reject-request-form').attr('action', actionUrl);
 
     });

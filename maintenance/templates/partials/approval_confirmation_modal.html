@@ -6,9 +6,9 @@
                 <input type="hidden" name="approval_mode" id="approval-confirm-mode" value="">
                 <input type="hidden" id="approval-confirm-extra-action" value="">
 
-                <div class="modal-header border-bottom">
+                <div class="modal-header border-bottom d-flex flex-wrap align-items-center justify-content-between gap-2">
                     <h5 class="modal-title font-weight-bold" id="approvalConfirmModalLabel">تأكيد التعميد</h5>
-                    <button type="button" class="close" data-dismiss="modal" data-bs-dismiss="modal" aria-label="Close">
+                    <button type="button" class="close" data-dismiss="modal" data-bs-dismiss="modal" aria-label="إغلاق" title="إغلاق">
                         <span aria-hidden="true">&times;</span>
                     </button>
                 </div>
@@ -18,29 +18,29 @@
 
                     <div class="border rounded p-3 mb-3 bg-light">
                         <div class="row">
-                            <div class="col-sm-6 mb-2">
+                            <div class="col-12 col-sm-6 mb-2">
                                 <small class="text-muted d-block">المستخدم الحالي</small>
-                                <strong id="approval-confirm-user"></strong>
+                                <strong id="approval-confirm-user" class="text-break"></strong>
                             </div>
-                            <div class="col-sm-6 mb-2">
+                            <div class="col-12 col-sm-6 mb-2">
                                 <small class="text-muted d-block">المسمى الوظيفي الحالي</small>
-                                <strong id="approval-confirm-user-title"></strong>
+                                <strong id="approval-confirm-user-title" class="text-break"></strong>
                             </div>
-                            <div class="col-sm-6 mb-2">
+                            <div class="col-12 col-sm-6 mb-2">
                                 <small class="text-muted d-block">نوع الإجراء</small>
-                                <strong id="approval-confirm-workflow"></strong>
+                                <strong id="approval-confirm-workflow" class="text-break"></strong>
                             </div>
-                            <div class="col-sm-6 mb-2">
+                            <div class="col-12 col-sm-6 mb-2">
                                 <small class="text-muted d-block">رقم الطلب / التقرير</small>
-                                <strong id="approval-confirm-subject"></strong>
+                                <strong id="approval-confirm-subject" dir="ltr" class="d-inline-block text-break"></strong>
                             </div>
-                            <div class="col-sm-6 mb-2">
+                            <div class="col-12 col-sm-6 mb-2">
                                 <small class="text-muted d-block">مستوى التعميد المطلوب</small>
-                                <strong id="approval-confirm-level"></strong>
+                                <strong id="approval-confirm-level" class="text-break"></strong>
                             </div>
-                            <div class="col-sm-6 mb-2">
+                            <div class="col-12 col-sm-6 mb-2">
                                 <small class="text-muted d-block">المسمى المطلوب منه التعميد</small>
-                                <strong id="approval-confirm-required-title"></strong>
+                                <strong id="approval-confirm-required-title" class="text-break"></strong>
                             </div>
                         </div>
                     </div>
@@ -54,7 +54,7 @@
                     </div>
                 </div>
 
-                <div class="modal-footer">
+                <div class="modal-footer d-flex flex-wrap gap-2">
                     <button type="button" class="btn btn-secondary" data-dismiss="modal" data-bs-dismiss="modal">إلغاء</button>
                     <button type="submit" class="btn btn-success" id="approval-confirm-submit">تأكيد التعميد</button>
                 </div>

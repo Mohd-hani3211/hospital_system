@@ -5,116 +5,12 @@
 {% endblock %}
 
 {% block content %}
-<style>
-    .spare-request-card {
-        border: 0;
-        border-radius: 8px;
-        box-shadow: 0 10px 28px rgba(15, 23, 42, 0.08);
-        overflow: hidden;
-    }
-
-    .spare-request-card .card-header,
-    .spare-request-card .card-footer {
-        background: #fff;
-    }
-
-    .spare-meta-item {
-        background: #f8fafc;
-        border: 1px solid #e9eef5;
-        border-radius: 8px;
-        padding: 10px 12px;
-        min-height: 64px;
-    }
-
-    .spare-meta-label {
-        color: #6b7280;
-        display: block;
-        font-size: 0.75rem;
-        margin-bottom: 4px;
-    }
-
-    .spare-meta-value {
-        color: #1f2937;
-        font-size: 0.9rem;
-        font-weight: 700;
-    }
-
-    .approval-progress {
-        height: 12px;
-        border-radius: 999px;
-        background: #e5e7eb;
-    }
-
-    .approval-progress .progress-bar {
-        border-radius: 999px;
-    }
-
-    .spare-parts-table th,
-    .spare-parts-table td {
-        vertical-align: middle;
-        white-space: nowrap;
-    }
-
-    .spare-parts-table td:first-child {
-        white-space: normal;
-        min-width: 150px;
-    }
-
-    .spare-actions {
-        gap: 8px;
-    }
-
-    .spare-actions .btn {
-        border-radius: 6px;
-        font-weight: 700;
-    }
-
-    .filter-card-header {
-        gap: 12px;
-        flex-wrap: wrap;
-    }
-
-    .filter-card-heading {
-        flex: 1 1 260px;
-        min-width: 0;
-    }
-
-    .filter-card-toggle {
-        flex: 0 0 auto;
-        white-space: nowrap;
-    }
-
-    @media (max-width: 575.98px) {
-        .filter-card-header {
-            align-items: stretch !important;
-            flex-direction: column;
-        }
-
-        .filter-card-heading {
-            flex-basis: auto;
-            width: 100%;
-        }
-
-        .filter-card-heading .card-title {
-            align-items: center;
-            display: flex;
-            flex-wrap: wrap;
-            gap: 4px;
-            line-height: 1.5;
-        }
-
-        .filter-card-toggle {
-            justify-content: center;
-            width: 100%;
-        }
-    }
-</style>
 
 <div class="container-fluid py-4" style="direction: rtl;">
     <div class="row mb-4">
         <div class="col-12">
             <div class="card hospital-page-header p-3">
-                <div class="d-flex flex-column flex-sm-row justify-content-between align-items-sm-center align-items-start">
+                <div class="d-flex flex-column flex-sm-row flex-wrap justify-content-between align-items-sm-center align-items-start gap-2">
                     <div class="mb-3 mb-sm-0 text-right">
                         <span class="hospital-section-eyebrow d-block mb-1">متابعة التوفير والصرف والتعميد</span>
                         <h4 class="font-weight-bold text-dark mb-1">{{ list_title|default:"إدارة طلبات قطع الغيار" }}</h4>
@@ -131,10 +27,10 @@
     <div class="row mb-3">
         <div class="col-12">
             <div class="card filter-card">
-                <div class="card-header bg-white d-flex justify-content-between align-items-center filter-card-header">
+                <div class="card-header bg-white d-flex flex-wrap justify-content-between align-items-center filter-card-header gap-2">
                     <div class="text-right filter-card-heading">
                         <h5 class="card-title mb-0">
-                            <i class="material-icons align-middle text-primary ml-1">filter_alt</i>
+                            <i class="material-icons align-middle text-primary ml-1" aria-hidden="true">filter_alt</i>
                             الفلاتر والترتيب
                         </h5>
                         <small class="text-muted">تم العثور على {{ result_count }} طلب قطع غيار نشط.</small>
@@ -189,11 +85,11 @@
                                 </div>
                                 <div class="col-lg-2 col-md-6 mb-3">
                                     <label for="spare-created-from">من تاريخ</label>
-                                    <input id="spare-created-from" type="date" name="created_from" value="{{ filters.created_from }}" class="form-control">
+                                    <input id="spare-created-from" type="date" name="created_from" value="{{ filters.created_from }}" class="form-control" dir="ltr">
                                 </div>
                                 <div class="col-lg-2 col-md-6 mb-3">
                                     <label for="spare-created-to">إلى تاريخ</label>
-                                    <input id="spare-created-to" type="date" name="created_to" value="{{ filters.created_to }}" class="form-control">
+                                    <input id="spare-created-to" type="date" name="created_to" value="{{ filters.created_to }}" class="form-control" dir="ltr">
                                 </div>
                                 <div class="col-lg-3 col-md-6 mb-3">
                                     <label for="spare-sort">الترتيب</label>
@@ -213,15 +109,15 @@
                                     </div>
                                 </div>
                             </div>
-                            <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center" style="gap: 10px;">
-                                <div class="d-flex flex-column flex-sm-row" style="gap: 8px;">
+                            <div class="d-flex flex-column flex-md-row flex-wrap justify-content-between align-items-md-center gap-2">
+                                <div class="d-flex flex-wrap flex-column flex-sm-row gap-2">
                                     <a href="{% url 'spare_part_list' %}" class="btn btn-secondary mb-0">مسح الفلاتر</a>
                                     <button type="submit" class="btn btn-primary mb-0">
-                                        <i class="material-icons align-middle ml-1">search</i>
+                                        <i class="material-icons align-middle ml-1" aria-hidden="true">search</i>
                                         تطبيق الفلاتر
                                     </button>
                                 </div>
-                                <div class="d-flex flex-wrap" style="gap: 8px;">
+                                <div class="d-flex flex-wrap gap-2">
                                     {% for active_filter in active_filters %}
                                         <a class="active-filter-chip" href="{% if active_filter.remove_query %}?{{ active_filter.remove_query }}{% else %}{% url 'spare_part_list' %}{% endif %}">
                                             {{ active_filter.label }}: {{ active_filter.value }} ×
@@ -243,17 +139,17 @@
             <div class="col-12 col-xl-6 mb-4 d-flex align-items-stretch">
                 <article class="card spare-request-card w-100 d-flex flex-column">
                     <div class="card-header border-bottom p-3">
-                        <div class="d-flex justify-content-between align-items-start">
-                            <div class="text-right">
-                                <div class="d-flex align-items-center mb-2">
-                                    <span class="d-inline-flex align-items-center justify-content-center ml-2 rounded-circle bg-light text-primary" style="width: 38px; height: 38px;">
-                                        <i class="fa fa-cogs"></i>
+                        <div class="d-flex flex-wrap justify-content-between align-items-start gap-2">
+                            <div class="text-right" style="min-width: 0;">
+                                <div class="d-flex align-items-center mb-2 gap-2">
+                                    <span class="d-inline-flex align-items-center justify-content-center rounded-circle bg-light text-primary flex-shrink-0" style="width: 38px; height: 38px;">
+                                        <i class="fa fa-cogs" aria-hidden="true"></i>
                                     </span>
-                                    <div>
-                                        <h5 class="mb-1 font-weight-bold text-dark">طلب قطع غيار #{{ part_request.id }}</h5>
+                                    <div style="min-width: 0;">
+                                        <h5 class="mb-1 font-weight-bold text-dark">طلب قطع غيار <span dir="ltr" class="text-break">#{{ part_request.id }}</span></h5>
                                         <a href="{% url 'request_maintenance_details' part_request.maintenance_request.id %}" class="text-primary small">
-                                            <i class="fa fa-external-link ml-1"></i>
-                                            صفحة مراقبة طلب الصيانة #{{ part_request.maintenance_request.id }}
+                                            <i class="fa fa-external-link ml-1" aria-hidden="true"></i>
+                                            صفحة مراقبة طلب الصيانة <span dir="ltr" class="text-break">#{{ part_request.maintenance_request.id }}</span>
                                         </a>
                                     </div>
                                 </div>
@@ -285,13 +181,13 @@
                         <div class="row text-right mb-3">
                             <div class="col-12 col-md-4 mb-2">
                                 <div class="spare-meta-item">
-                                    <span class="spare-meta-label"><i class="fa fa-file-text-o ml-1"></i>نوع الطلب</span>
+                                    <span class="spare-meta-label"><i class="fa fa-file-text-o ml-1" aria-hidden="true"></i>نوع الطلب</span>
                                     <span class="spare-meta-value">{{ part_request.get_order_kind_display }}</span>
                                 </div>
                             </div>
                             <div class="col-12 col-md-4 mb-2">
                                 <div class="spare-meta-item">
-                                    <span class="spare-meta-label"><i class="fa fa-user-o ml-1"></i>المهندس</span>
+                                    <span class="spare-meta-label"><i class="fa fa-user-o ml-1" aria-hidden="true"></i>المهندس</span>
                                     <span class="spare-meta-value">
                                         {% if part_request.engineer %}
                                             {{ part_request.engineer.user.get_full_name|default:part_request.engineer.user.username }}
@@ -303,24 +199,24 @@
                             </div>
                             <div class="col-12 col-md-4 mb-2">
                                 <div class="spare-meta-item">
-                                    <span class="spare-meta-label"><i class="fa fa-clock-o ml-1"></i>تاريخ الإنشاء</span>
-                                    <span class="spare-meta-value">{{ part_request.created_at|date:"Y-m-d H:i" }}</span>
+                                    <span class="spare-meta-label"><i class="fa fa-clock-o ml-1" aria-hidden="true"></i>تاريخ الإنشاء</span>
+                                    <span class="spare-meta-value text-break" dir="ltr">{{ part_request.created_at|date:"Y-m-d H:i" }}</span>
                                 </div>
                             </div>
                         </div>
 
                         <div class="mb-3 text-right">
-                            <span class="spare-meta-label"><i class="fa fa-align-right ml-1"></i>الوصف</span>
-                            <p class="mb-0 text-dark" style="line-height: 1.7;">{{ part_request.description|default:"لا يوجد وصف تفصيلي." }}</p>
+                            <span class="spare-meta-label"><i class="fa fa-align-right ml-1" aria-hidden="true"></i>الوصف</span>
+                            <p class="mb-0 text-dark text-break" style="line-height: 1.7;">{{ part_request.description|default:"لا يوجد وصف تفصيلي." }}</p>
                         </div>
 
                         <div class="mb-3 p-3 border rounded bg-white">
-                            <div class="d-flex justify-content-between align-items-center mb-2 text-right">
+                            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2 text-right">
                                 <div>
                                     <span class="spare-meta-label mb-1">المسمى الوظيفي المسؤول عن المرحلة التالية</span>
                                     <strong class="text-dark">{{ part_request.next_approval_title }}</strong>
                                 </div>
-                                <span class="badge badge-light bg-light border text-dark px-2 py-1">{{ part_request.acceptance }} / {{ part_request.approval_total }}</span>
+                                <span class="badge badge-light bg-light border text-dark px-2 py-1" dir="ltr">{{ part_request.acceptance }} / {{ part_request.approval_total }}</span>
                             </div>
                             <div class="progress approval-progress">
                                 <div class="progress-bar {% if part_request.approval_percent >= 100 %}bg-success{% elif part_request.status == 'rejected' %}bg-danger{% else %}bg-primary{% endif %}"
@@ -345,7 +241,7 @@
                                 <tbody>
                                     {% for spare_part in part_request.spare_parts.all %}
                                         <tr data-part-id="{{ spare_part.pk }}">
-                                            <td>{{ spare_part.part_name }}</td>
+                                            <td class="text-break">{{ spare_part.part_name }}</td>
                                             <td class="text-center">
                                                 <span class="badge badge-light bg-light border text-dark px-2 py-1">{{ spare_part.quantity }}</span>
                                             </td>
@@ -371,8 +267,8 @@
                         </div>
 
                         {% if part_request.cause %}
-                            <div class="bg-warning mb-3 text-right" style="border: 1px solid #535351ff; padding: 10px;">
-                                <i class="fa fa-info-circle ml-1"></i>
+                            <div class="bg-warning mb-3 text-right text-break" style="border: 1px solid #535351ff; padding: 10px;">
+                                <i class="fa fa-info-circle ml-1" aria-hidden="true"></i>
                                 <strong>سبب الرفض:</strong> {{ part_request.cause }}
                                 {% if part_request.rejected_by %}
                                     <br>
@@ -382,7 +278,7 @@
                         {% endif %}
 
                         {% if part_request.can_take_approval_action %}
-                            <div class="d-flex flex-wrap spare-actions mt-auto">
+                            <div class="d-flex flex-wrap gap-2 spare-actions mt-auto">
                                 {% for approval_action in part_request.approval_actions %}
                                     <button type="button"
                                             class="btn {{ approval_action.button_class }} btn-sm flex-fill mb-2 mb-md-0 open-approval-confirmation"
@@ -403,7 +299,7 @@
                                             data-required-level="{{ approval_action.required_level }}"
                                             data-required-job-title="{{ approval_action.required_job_title }}"
                                             data-required-employee-names="{{ approval_action.required_employee_names_text }}">
-                                        <i class="fa fa-check ml-1"></i>
+                                        <i class="fa fa-check ml-1" aria-hidden="true"></i>
                                         {{ approval_action.button_label }}
                                     </button>
                                 {% endfor %}
@@ -416,7 +312,7 @@
                                         data-bs-target="#partialRejectModal"
                                         data-request-id="{{ part_request.pk }}"
                                         data-action-url="{% url 'spare_part_rejected' part_request.pk %}">
-                                    <i class="fa fa-adjust ml-1"></i>
+                                    <i class="fa fa-adjust ml-1" aria-hidden="true"></i>
                                     {{ part_request.partial_reject_action_label|default:"قبول الطلب ورفض بعض القطع" }}
                                 </button>
 
@@ -428,7 +324,7 @@
                                         data-bs-target="#rejectAllModal"
                                         data-request-id="{{ part_request.pk }}"
                                         data-action-url="{% url 'spare_part_rejected' part_request.pk %}">
-                                    <i class="fa fa-times ml-1"></i>
+                                    <i class="fa fa-times ml-1" aria-hidden="true"></i>
                                     {{ part_request.reject_action_label|default:"رفض كل القطع" }}
                                 </button>
                             </div>
@@ -439,7 +335,7 @@
                                 {% csrf_token %}
                                 <input type="hidden" name="action" value="mark_available">
                                 <button type="submit" class="btn btn-primary btn-sm btn-block">
-                                    <i class="fa fa-shopping-cart ml-1"></i>
+                                    <i class="fa fa-shopping-cart ml-1" aria-hidden="true"></i>
                                     تم توفير القطع
                                 </button>
                             </form>
@@ -450,7 +346,7 @@
                                 {% csrf_token %}
                                 <input type="hidden" name="action" value="issue">
                                 <button type="submit" class="btn btn-primary btn-sm btn-block">
-                                    <i class="fa fa-sign-out ml-1"></i>
+                                    <i class="fa fa-sign-out ml-1" aria-hidden="true"></i>
                                     صرف القطع من المخزن
                                 </button>
                             </form>
@@ -461,7 +357,7 @@
                                 {% csrf_token %}
                                 <input type="hidden" name="action" value="confirm_issuance">
                                 <button type="submit" class="btn btn-success btn-sm btn-block">
-                                    <i class="fa fa-check-circle ml-1"></i>
+                                    <i class="fa fa-check-circle ml-1" aria-hidden="true"></i>
                                     تأكيد استلام القطع
                                 </button>
                             </form>
@@ -472,7 +368,7 @@
         {% empty %}
             <div class="col-12 text-center py-5">
                 <div class="card shadow-sm border-0 p-5" style="border-radius: 8px; background: #fff;">
-                    <i class="fa fa-folder-open-o text-muted" style="font-size: 56px;"></i>
+                    <i class="fa fa-folder-open-o text-muted" style="font-size: 56px;" aria-hidden="true"></i>
                     <h5 class="text-muted mt-3 font-weight-bold">لا توجد طلبات قطع غيار نشطة حالياً</h5>
                     <p class="text-muted small">طلبات قطع الغيار المكتملة والمرفوضة تظهر في سجل طلبات قطع الغيار.</p>
                 </div>
@@ -482,7 +378,7 @@
 
     {% if is_paginated %}
         <nav aria-label="صفحات طلبات قطع الغيار" class="mt-3">
-            <ul class="pagination justify-content-center">
+            <ul class="pagination justify-content-center flex-wrap gap-1">
                 {% if page_obj.has_previous %}
                     <li class="page-item">
                         <a class="page-link" href="?{% if filter_query_string %}{{ filter_query_string }}&{% endif %}page={{ page_obj.previous_page_number }}">السابق</a>
@@ -508,12 +404,12 @@
         <div class="modal-content" dir="rtl">
             <form id="partial-reject-form" method="POST" action="">
                 {% csrf_token %}
-                <div class="modal-header border-bottom">
+                <div class="modal-header border-bottom d-flex flex-wrap justify-content-between align-items-center gap-2">
                     <h5 class="modal-title font-weight-bold" id="partialRejectModalLabel">
-                        <i class="fa fa-adjust text-warning ml-1"></i>
+                        <i class="fa fa-adjust text-warning ml-1" aria-hidden="true"></i>
                         قبول الطلب ورفض بعض القطع
                     </h5>
-                    <button type="button" class="close" data-dismiss="modal" data-bs-dismiss="modal" aria-label="Close">
+                    <button type="button" class="close" data-dismiss="modal" data-bs-dismiss="modal" aria-label="إغلاق" title="إغلاق">
                         <span aria-hidden="true">&times;</span>
                     </button>
                 </div>
@@ -523,15 +419,15 @@
                     <div id="partial-reject-parts" class="border rounded p-2 mb-3"></div>
 
                     <div class="form-group mb-0">
-                        <label for="partial-reject-cause" class="font-weight-bold">سبب الرفض</label>
+                        <label for="partial-reject-cause" class="font-weight-bold">سبب الرفض <span class="text-danger">*</span></label>
                         <textarea id="partial-reject-cause" name="cause" class="form-control" rows="3" required placeholder="اكتب سبب رفض القطع المحددة"></textarea>
                     </div>
                 </div>
 
-                <div class="modal-footer">
+                <div class="modal-footer d-flex flex-wrap gap-2">
                     <button type="button" class="btn btn-secondary" data-dismiss="modal" data-bs-dismiss="modal">إلغاء العملية</button>
                     <button type="submit" class="btn btn-warning">
-                        <i class="fa fa-paper-plane ml-1"></i>
+                        <i class="fa fa-paper-plane ml-1" aria-hidden="true"></i>
                         إرسال
                     </button>
                 </div>
@@ -545,12 +441,12 @@
         <div class="modal-content" dir="rtl">
             <form id="reject-all-form" method="POST" action="">
                 {% csrf_token %}
-                <div class="modal-header border-bottom">
+                <div class="modal-header border-bottom d-flex flex-wrap justify-content-between align-items-center gap-2">
                     <h5 class="modal-title font-weight-bold" id="rejectAllModalLabel">
-                        <i class="fa fa-times-circle text-danger ml-1"></i>
+                        <i class="fa fa-times-circle text-danger ml-1" aria-hidden="true"></i>
                         رفض كل القطع
                     </h5>
-                    <button type="button" class="close" data-dismiss="modal" data-bs-dismiss="modal" aria-label="Close">
+                    <button type="button" class="close" data-dismiss="modal" data-bs-dismiss="modal" aria-label="إغلاق" title="إغلاق">
                         <span aria-hidden="true">&times;</span>
                     </button>
                 </div>
@@ -560,15 +456,15 @@
                         سيتم رفض طلب قطع الغيار بالكامل. الرجاء كتابة سبب الرفض.
                     </div>
                     <div class="form-group mb-0">
-                        <label for="reject-all-cause" class="font-weight-bold">سبب الرفض</label>
+                        <label for="reject-all-cause" class="font-weight-bold">سبب الرفض <span class="text-danger">*</span></label>
                         <textarea id="reject-all-cause" name="cause" class="form-control" rows="3" required placeholder="اكتب سبب رفض الطلب بالكامل"></textarea>
                     </div>
                 </div>
 
-                <div class="modal-footer">
+                <div class="modal-footer d-flex flex-wrap gap-2">
                     <button type="button" class="btn btn-secondary" data-dismiss="modal" data-bs-dismiss="modal">إلغاء العملية</button>
                     <button type="submit" class="btn btn-danger">
-                        <i class="fa fa-paper-plane ml-1"></i>
+                        <i class="fa fa-paper-plane ml-1" aria-hidden="true"></i>
                         إرسال
                     </button>
                 </div>

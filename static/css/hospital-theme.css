@@ -3265,3 +3265,581 @@ body.sidebar-mini .hospital-messages {
     padding: 16px;
   }
 }
+
+/* ==========================================================================
+   Maintenance, Spare Parts, Dashboard & Notifications (Phase 5)
+   ========================================================================== */
+
+/* Shared Filter Card Header (List & History Templates) */
+.filter-card-header {
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.filter-card-heading {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.filter-card-toggle {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+/* Spare Part Request Cards & Tables
+   Note: Placed before .maintenance-card so cards using both classes
+   (.maintenance-card.spare-request-card) preserve overflow: visible. */
+.spare-request-card {
+  border: 0;
+  border-radius: 8px;
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.08);
+  overflow: hidden;
+}
+
+.spare-request-card .card-header,
+.spare-request-card .card-footer {
+  background: #fff;
+}
+
+.spare-meta-item {
+  background: #f8fafc;
+  border: 1px solid #e9eef5;
+  border-radius: 8px;
+  padding: 10px 12px;
+  min-height: 64px;
+}
+
+.spare-meta-label {
+  color: #6b7280;
+  display: block;
+  font-size: 0.75rem;
+  margin-bottom: 4px;
+}
+
+.spare-meta-value {
+  color: #1f2937;
+  font-size: 0.9rem;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.approval-progress {
+  height: 12px;
+  border-radius: 999px;
+  background: #e5e7eb;
+}
+
+.approval-progress .progress-bar {
+  border-radius: 999px;
+}
+
+.spare-parts-table th,
+.spare-parts-table td {
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.spare-parts-table td:first-child {
+  white-space: normal;
+  min-width: 150px;
+}
+
+.spare-actions {
+  gap: 8px;
+}
+
+.spare-actions .btn {
+  border-radius: 6px;
+  font-weight: 700;
+}
+
+/* Maintenance Request Cards & Workflow */
+.maintenance-cards-row {
+  align-items: flex-start;
+}
+
+.maintenance-card-column {
+  display: block;
+  margin-bottom: 24px;
+  padding-right: 10px;
+  padding-left: 10px;
+}
+
+.maintenance-card {
+  width: 100%;
+  min-height: 0;
+  height: auto;
+  display: flex;
+  flex-direction: column;
+  border-radius: 14px;
+  box-shadow: 0 12px 30px rgba(15, 23, 42, .07);
+  overflow: visible;
+}
+
+.maintenance-card-header {
+  min-height: 98px;
+  padding: 14px 15px 12px;
+}
+
+.maintenance-card-title {
+  max-width: calc(100% - 72px);
+  line-height: 1.35;
+}
+
+.maintenance-card-heading-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px 8px;
+}
+
+.maintenance-request-number {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(15, 108, 189, .08);
+  color: #607d8b;
+  font-size: .75rem;
+  font-weight: 700;
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+
+.maintenance-header-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  max-width: 100%;
+  margin-top: 5px;
+}
+
+.maintenance-header-location {
+  display: block;
+  flex: 1 1 220px;
+  min-width: 0;
+  color: #4e4e4e;
+  font-size: .78rem;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.maintenance-header-priority {
+  display: inline-block;
+  width: auto;
+  max-width: 100%;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.25;
+  white-space: normal;
+  vertical-align: middle;
+}
+
+.maintenance-card-body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  padding: 12px 16px 10px;
+  text-align: right;
+  overflow: visible;
+}
+
+.maintenance-info-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 12px;
+}
+
+.maintenance-bottom-metadata {
+  margin-top: 12px;
+  padding: 10px;
+  border: 1px solid #edf1f5;
+  border-radius: 10px;
+  background: #fbfcfd;
+}
+
+.maintenance-bottom-metadata .maintenance-info-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.maintenance-info-item {
+  min-width: 0;
+}
+
+.maintenance-info-label {
+  display: block;
+  margin-bottom: 2px;
+  color: #78909c;
+  font-size: .72rem;
+}
+
+.maintenance-info-value {
+  display: block;
+  color: #263238;
+  font-size: .82rem;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.maintenance-status-badge {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.maintenance-summary-section {
+  margin-top: 0;
+  padding: 11px 12px;
+  border: 1px solid #e7edf3;
+  border-radius: 10px;
+  background: #ffffff;
+}
+
+.maintenance-workflow-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.maintenance-summary-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+  color: #263238;
+  font-size: .86rem;
+  font-weight: 700;
+}
+
+.maintenance-fault-box {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-right: 4px solid #0F6CBD;
+  border-radius: 10px;
+  background: #f4f8fc;
+}
+
+.maintenance-fault-box p,
+.maintenance-summary-section p {
+  line-height: 1.7;
+}
+
+.maintenance-neutral-note {
+  margin-top: 0;
+  padding: 9px 11px;
+  border: 1px dashed #d5dde5;
+  border-radius: 10px;
+  background: #fafafa;
+  color: #78909c;
+  font-size: .78rem;
+}
+
+.workflow-responsible-box {
+  margin-top: 8px;
+  padding: 8px 9px;
+  border-radius: 9px;
+  background: #fff8e1;
+  border: 1px solid #ffe0a3;
+  font-size: .78rem;
+}
+
+.workflow-responsible-box.is-complete {
+  background: #e8f5e9;
+  border-color: #c8e6c9;
+}
+
+.workflow-responsible-box.is-muted {
+  background: #f5f7f9;
+  border-color: #e1e7ed;
+}
+
+.workflow-progress-label {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-top: 9px;
+  margin-bottom: 4px;
+  color: #607d8b;
+  font-size: .76rem;
+  font-weight: 700;
+}
+
+.maintenance-parts-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 6px;
+}
+
+.maintenance-progress {
+  height: 6px;
+  border-radius: 10px;
+  background: #eceff1;
+}
+
+.maintenance-latest-action {
+  margin-top: 10px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: #f7fafc;
+  border: 1px solid #e3eaf1;
+  font-size: .92rem;
+  font-weight: bold;
+}
+
+.maintenance-card-actions {
+  width: 100%;
+}
+
+.maintenance-action-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: center;
+}
+
+.maintenance-action-row .btn,
+.maintenance-action-row form {
+  margin: 0;
+}
+
+.maintenance-action-row form .btn {
+  width: 100%;
+}
+
+.maintenance-action-row .btn {
+  padding: 7px 10px;
+  font-size: .75rem;
+  white-space: nowrap;
+}
+
+.maintenance-card-footer {
+  min-height: 48px;
+  border-top: 1px solid #eee;
+  padding: 10px 14px;
+  display: block;
+  gap: 8px;
+}
+
+.maintenance-card-footer .badge {
+  white-space: normal;
+  text-align: right;
+}
+
+/* Maintenance Dashboard */
+.dashboard-page {
+  direction: rtl;
+}
+
+.dashboard-section {
+  margin-bottom: 24px;
+}
+
+.dashboard-welcome {
+  overflow: hidden;
+}
+
+.dashboard-welcome .welcome-metric {
+  background: rgba(255, 255, 255, .82);
+  border: 1px solid #e5e7eb;
+  border-radius: 12px;
+  padding: 12px 14px;
+}
+
+.dashboard-chart {
+  min-height: 260px;
+}
+
+.dashboard-chart .ct-chart {
+  height: 250px;
+}
+
+.dashboard-table th,
+.dashboard-table td {
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.activity-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  display: inline-block;
+  background: #0F6CBD;
+  margin-left: 8px;
+}
+
+/* Notifications List */
+.notifications-page {
+  direction: rtl;
+}
+
+.notification-row {
+  border-bottom: 1px solid #eee;
+  transition: background-color .15s ease;
+}
+
+.notification-row.unread {
+  background: #fff8e1;
+}
+
+.notification-row:hover {
+  background: #f7f7f7;
+}
+
+.notification-title {
+  font-weight: 700;
+  color: #263238;
+}
+
+.notification-message {
+  color: #607d8b;
+}
+
+.notification-time {
+  white-space: nowrap;
+  color: #78909c;
+  font-size: .85rem;
+}
+
+/* Maintenance Responsive Breakpoints */
+@media (min-width: 576px) and (max-width: 991.98px) {
+  .maintenance-workflow-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .maintenance-bottom-metadata .maintenance-info-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 767px) {
+  .dashboard-table {
+    display: block;
+    overflow-x: auto;
+  }
+}
+
+@media (max-width: 575.98px) {
+  .filter-card-header {
+    align-items: stretch !important;
+    flex-direction: column;
+  }
+
+  .filter-card-heading {
+    flex-basis: auto;
+    width: 100%;
+  }
+
+  .filter-card-heading .card-title {
+    align-items: center;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    line-height: 1.5;
+  }
+
+  .filter-card-toggle {
+    justify-content: center;
+    width: 100%;
+  }
+
+  .maintenance-card {
+    min-height: 0;
+    height: auto;
+  }
+
+  .maintenance-info-grid {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+
+  .maintenance-workflow-grid,
+  .maintenance-bottom-metadata .maintenance-info-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .maintenance-card-header {
+    min-height: 112px;
+    padding: 13px 14px 11px;
+  }
+
+  .maintenance-card-title {
+    max-width: calc(100% - 62px);
+  }
+
+  .maintenance-card-heading-row {
+    gap: 3px 6px;
+  }
+
+  .maintenance-header-location {
+    flex-basis: 100%;
+    white-space: normal;
+  }
+
+  .maintenance-action-row {
+    justify-content: stretch;
+  }
+
+  .maintenance-action-row .btn,
+  .maintenance-action-row form {
+    flex: 1 1 100%;
+  }
+}
+
+@media (max-width: 360px) {
+  .maintenance-card-column {
+    padding-right: 4px;
+    padding-left: 4px;
+  }
+
+  .maintenance-card-header {
+    padding: 12px 12px 10px;
+  }
+
+  .maintenance-card-title {
+    max-width: calc(100% - 54px);
+  }
+
+  .maintenance-card-body {
+    padding: 10px 12px;
+  }
+
+  .maintenance-card-footer {
+    padding: 10px 12px;
+  }
+
+  .maintenance-action-row .btn,
+  .spare-actions .btn {
+    white-space: normal;
+    text-align: center;
+  }
+
+  .spare-actions {
+    width: 100%;
+  }
+
+  .spare-actions .btn {
+    flex: 1 1 100%;
+  }
+
+  .dashboard-welcome .welcome-metric {
+    padding: 10px;
+  }
+
+  .notification-time {
+    white-space: normal;
+  }
+}
