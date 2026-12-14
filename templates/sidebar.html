@@ -32,14 +32,14 @@
       </div>
       <div class="user-info">
         <a data-toggle="collapse" href="#userMenu" class="username">
-          <span>
+          <span class="d-flex align-items-center justify-content-between">
             <span class="text-truncate d-block" style="max-width:150px;">
               {{ request.user.get_full_name|default:request.user.username }}
               <small class="d-block mt-1">
                 {{ request.user.profile.job_title.title_name|default:"بدون مسمى وظيفي" }}
               </small>
             </span>
-            <b class="caret float-right"></b>
+            <b class="caret"></b>
           </span>
         </a>
         <div class="sidebar-user-actions">
@@ -63,7 +63,7 @@
                 <span class="sidebar-normal">
                   الإشعارات
                   {% if unread_notifications_count > 0 %}
-                    <span class="badge badge-danger mr-2">{{ unread_notifications_count }}</span>
+                    <span class="badge badge-danger sidebar-nav-badge">{{ unread_notifications_count }}</span>
                   {% endif %}
                 </span>
               </a>

@@ -6,9 +6,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
   <title>{% block error_title %}خطأ{% endblock %} - {{ system_settings.system_name|default:"طلبات الصيانة" }}</title>
   <link rel="icon" type="image/png" href="{% static 'img/favicon.png' %}">
-  <link rel="stylesheet" type="text/css" href="{% static 'vendor/google-fonts/error-material-icons.css' %}">
+  <link rel="stylesheet" type="text/css" href="{% static 'vendor/google-fonts/material-icons.css' %}">
   <link rel="stylesheet" href="{% static 'vendor/font-awesome/css/font-awesome.min.css' %}">
   <link href="{% static 'css/material-dashboard.min.css' %}" rel="stylesheet">
+  <link href="{% static 'css/hospital-theme.css' %}" rel="stylesheet">
   <style>
     body {
       background: #f5f7fb;
@@ -45,7 +46,7 @@
       font-size: 38px;
     }
     .error-code {
-      color: #9aa4b2;
+      color: #475569;
       font-weight: 700;
       letter-spacing: 1px;
     }

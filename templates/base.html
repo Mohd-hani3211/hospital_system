@@ -10,7 +10,7 @@
   <title>
     {{ system_settings.system_name|default:"طلبات الصيانة" }}
   </title>
-  <meta content='width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=0, shrink-to-fit=no' name='viewport' />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, shrink-to-fit=no" />
 
 
 
@@ -37,136 +37,6 @@
   <link href="{% static "css/my-css.css" %}" rel="stylesheet" />
   <link href="{% static "css/hospital-theme.css" %}" rel="stylesheet" />
   <link href="{% static "css/global-search.css" %}" rel="stylesheet" />
-
-
-  <style>
-  .main-panel {
-      position: relative;
-      min-height: 100vh;
-      display: block !important;
-  }
-
-  .main-panel > .content {
-      padding-bottom: 48px;
-  }
-
-  .hospital-page-navigation {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-      margin: 0 0 14px;
-      margin-top: 10px;
-      padding: 9px 12px;
-      border: 1px solid #E5E7EB;
-      border-radius: 10px;
-      background: rgba(255, 255, 255, .88);
-      box-shadow: 0 8px 18px rgba(15, 23, 42, .04);
-
-      
-      position: sticky;
-      top: 0px;
-      z-index: 1020;
-  }
-
-  .hospital-breadcrumb {
-      display: flex;
-      align-items: center;
-      flex-wrap: wrap;
-      gap: 4px;
-      margin: 0;
-      padding: 0;
-      background: transparent;
-      list-style: none;
-      font-size: .84rem;
-      line-height: 1.6;
-  }
-
-  .hospital-breadcrumb-item {
-      display: inline-flex;
-      align-items: center;
-      min-width: 0;
-      color: #64748B;
-      font-weight: 700;
-  }
-
-  .hospital-breadcrumb-item + .hospital-breadcrumb-item::before {
-      content: "/";
-      margin: 0 7px;
-      color: #CBD5E1;
-      font-weight: 700;
-  }
-
-  .hospital-breadcrumb-item a {
-      color: #0F6CBD;
-      text-decoration: none;
-  }
-
-  .hospital-breadcrumb-item a:hover,
-  .hospital-breadcrumb-item a:focus {
-      color: #0B5CAD;
-      text-decoration: underline;
-  }
-
-  .hospital-breadcrumb-item.active span {
-      color: #1F2937;
-  }
-
-  .hospital-back-button {
-      flex: 0 0 auto;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      gap: 4px;
-      min-height: 34px;
-      margin: 0;
-      padding: 6px 12px;
-      border-radius: 8px;
-      white-space: nowrap;
-  }
-
-  .hospital-back-button .material-icons {
-      font-size: 17px;
-  }
-
-  .hospital-nav-section {
-      margin: 12px 18px 4px;
-      padding: 0;
-      color: rgba(255, 255, 255, .56);
-      font-size: .72rem;
-      font-weight: 800;
-      letter-spacing: 0;
-      line-height: 1.4;
-  }
-
-  .sidebar-nav-badge {
-      flex: 0 0 auto;
-      margin-right: auto !important;
-      margin-left: 0 !important;
-  }
-
-  @media (max-width: 767.98px) {
-      .hospital-page-navigation {
-          align-items: flex-start;
-          flex-direction: column;
-          margin-bottom: 10px;
-          margin-top: -20px;
-          padding: 8px 10px;
-      }
-
-      .hospital-breadcrumb {
-          font-size: .78rem;
-      }
-
-      .hospital-back-button {
-          width: 100%;
-      }
-  }
-
-  body.sidebar-mini .hospital-nav-section {
-      display: none !important;
-  }
-  </style>
 </head>
 
 <body class="hospital-app rtl">
@@ -229,12 +99,6 @@
                     <i class="material-icons">search</i>
                     <p class="d-lg-none d-md-block">البحث</p>
                   </button>
-                </li>
-                <li class="nav-item d-none d-lg-block">
-                  <a class="nav-link" href="#pablo">
-                    <i class="material-icons">dashboard</i>
-                    <p class="d-lg-none d-md-block">المؤشرات</p>
-                  </a>
                 </li>
                 <li class="nav-item dropdown">
                   <a class="nav-link" href="#" id="navbarDropdownMenuLink" data-toggle="dropdown" aria-haspopup="true" aria-expanded="false">
@@ -302,7 +166,13 @@
                         <button type="button" class="close" data-dismiss="alert" aria-label="Close">
                             <i class="material-icons">close</i>
                         </button>
-                        <span><b> {{ message.tags|title }} - </b> {{ message }}</span>
+                        <span>
+                          <b>
+                            {% if 'success' in message.tags %}نجاح{% elif 'warning' in message.tags %}تنبيه{% elif 'error' in message.tags or 'danger' in message.tags %}خطأ{% elif 'info' in message.tags %}معلومة{% else %}إشعار{% endif %}
+                            -
+                          </b>
+                          {{ message }}
+                        </span>
                     </div>
                 {% endfor %}
             {% endif %}
@@ -310,12 +180,14 @@
 
         {% include "partials/page_navigation.html" %}
 
-        <div class="row mb-5" style="margin-top:30px;">
-          <div class="col-md-12 mb-5">
+        <div class="container-fluid px-0">
+          <div class="row mx-0 mb-5 mt-4">
+            <div class="col-12 px-0 mb-5">
 
-              {% block content %}
-              {% endblock content %}
+                {% block content %}
+                {% endblock content %}
 
+            </div>
           </div>
         </div>
 

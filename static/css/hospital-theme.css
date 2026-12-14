@@ -14,7 +14,7 @@
   --hmms-card: #FFFFFF;
   --hmms-border: #E5E7EB;
   --hmms-text: #1F2937;
-  /* --hmms-muted: #6B7280; */
+  --hmms-muted: #6B7280;
   --hmms-neutral: #64748B;
   --hmms-sidebar: #0F172A;
   --hmms-sidebar-hover: rgba(255, 255, 255, .08);
@@ -395,21 +395,138 @@ a.hmms-footer-chip:focus {
   line-height: 1.6;
 }
 
-.main-panel > .content {
-  padding-top: 74px;
-}
-
-.fixed-plugin {
-  display: none !important;
-}
-
 .main-panel {
+  position: relative;
+  min-height: 100vh;
+  display: block !important;
   float: none !important;
   width: calc(100% - 260px) !important;
   margin-right: 260px !important;
   margin-left: 0 !important;
   transform: none !important;
   transition: margin-right .25s ease, width .25s ease;
+}
+
+.main-panel > .content {
+  padding-top: 74px;
+  padding-bottom: 48px;
+}
+
+.hospital-page-navigation {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 10px 0 14px;
+  padding: 9px 12px;
+  border: 1px solid #E5E7EB;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, .88);
+  box-shadow: 0 8px 18px rgba(15, 23, 42, .04);
+  position: sticky;
+  top: 0px;
+  z-index: 1020;
+}
+
+.hospital-breadcrumb {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  list-style: none;
+  font-size: .84rem;
+  line-height: 1.6;
+}
+
+.hospital-breadcrumb-item {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  color: #64748B;
+  font-weight: 700;
+}
+
+.hospital-breadcrumb-item + .hospital-breadcrumb-item::before {
+  content: "/";
+  margin: 0 7px;
+  color: #CBD5E1;
+  font-weight: 700;
+}
+
+.hospital-breadcrumb-item a {
+  color: #0F6CBD;
+  text-decoration: none;
+}
+
+.hospital-breadcrumb-item a:hover,
+.hospital-breadcrumb-item a:focus {
+  color: #0B5CAD;
+  text-decoration: underline;
+}
+
+.hospital-breadcrumb-item.active span {
+  color: #1F2937;
+}
+
+.hospital-back-button {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 34px;
+  margin: 0;
+  padding: 6px 12px;
+  border-radius: 8px;
+  white-space: nowrap;
+}
+
+.hospital-back-button .material-icons {
+  font-size: 17px;
+}
+
+.hospital-nav-section {
+  margin: 12px 18px 4px;
+  padding: 0;
+  color: rgba(255, 255, 255, .56);
+  font-size: .72rem;
+  font-weight: 800;
+  letter-spacing: 0;
+  line-height: 1.4;
+}
+
+.sidebar-nav-badge {
+  flex: 0 0 auto;
+  margin-right: auto !important;
+  margin-left: 0 !important;
+}
+
+body.sidebar-mini .hospital-nav-section {
+  display: none !important;
+}
+
+/* Bootstrap 4 compatibility utilities */
+.d-grid {
+  display: grid !important;
+}
+
+.gap-2 {
+  gap: .5rem !important;
+}
+
+.gap-3 {
+  gap: 1rem !important;
+}
+
+.rounded-4 {
+  border-radius: 1rem !important;
+}
+
+.fixed-plugin {
+  display: none !important;
 }
 
 /* Sidebar */
@@ -2121,11 +2238,34 @@ body.sidebar-mini .hospital-messages {
     padding-left: 16px;
   }
 
-  .main-panel > .content .btn:not(.btn-just-icon):not(.dropdown-toggle):not(.btn-link),
-  .main-panel > .content .btn.btn-sm:not(.btn-just-icon):not(.dropdown-toggle):not(.btn-link) {
+  .main-panel > .content form:not(.d-inline) .text-center > .btn:not(.btn-sm):not(.btn-just-icon):not(.btn-round),
+  .main-panel > .content .btn-block-mobile {
     width: 100%;
     margin-right: 0;
     margin-left: 0;
+  }
+
+  .main-panel > .content .table .btn,
+  .main-panel > .content td .btn,
+  .main-panel > .content th .btn,
+  .main-panel > .content .card-header .btn {
+    width: auto;
+  }
+
+  .hospital-page-navigation {
+    align-items: flex-start;
+    flex-direction: column;
+    margin-bottom: 10px;
+    margin-top: 0;
+    padding: 8px 10px;
+  }
+
+  .hospital-breadcrumb {
+    font-size: .78rem;
+  }
+
+  .hospital-back-button {
+    width: 100%;
   }
 
   .hospital-navbar-brand-logo {
