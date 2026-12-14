@@ -251,28 +251,14 @@ class HospitalUnitsViewsTests(HospitalUnitsTestMixin, TestCase):
         self.client.force_login(self.manager)
         building = Building.objects.create(name='Existing')
 
-        from django.http import HttpResponse
-
-        captured_context = {}
-
-        def fake_render_to_response(view_self, context, **response_kwargs):
-            captured_context.update(context)
-            return HttpResponse('invalid', status=200)
-
-        with (
-            patch(
-                'hospital_units.views.services.building_create',
-                side_effect=ValidationError({'name': ['خطأ تحقق من الخدمة']}),
-            ),
-            patch(
-                'hospital_units.views.AddBuilding.render_to_response',
-                new=fake_render_to_response,
-            ),
+        with patch(
+            'hospital_units.views.services.building_create',
+            side_effect=ValidationError({'name': ['خطأ تحقق من الخدمة']}),
         ):
             response = self.client.post(reverse('add_building'), {'name': 'Valid', 'description': ''})
         self.assertEqual(response.status_code, 200)
-        self.assertIn('name', captured_context['form'].errors)
-        self.assertEqual(captured_context['form'].errors['name'], ['خطأ تحقق من الخدمة'])
+        self.assertTemplateUsed(response, 'hospital_units/add.html')
+        self.assertFormError(response.context['form'], 'name', 'خطأ تحقق من الخدمة')
 
         with patch(
             'hospital_units.views.services.building_update',
@@ -283,4 +269,32 @@ class HospitalUnitsViewsTests(HospitalUnitsTestMixin, TestCase):
                 {'name': 'Updated', 'description': ''},
             )
         self.assertEqual(response.status_code, 200)
+        self.assertTemplateUsed(response, 'hospital_units/edit.html')
         self.assertFormError(response.context['form'], None, 'خطأ عام من الخدمة')
+
+    def test_phase2_templates_rtl_accessibility_and_delete_confirm(self):
+        self.client.force_login(self.manager)
+        building = Building.objects.create(name='Main Building')
+        floor = Floor.objects.create(building=building, name='First Floor')
+        department = Department.objects.create(floor=floor, name='ICU')
+
+        for url_name, kwargs, template_name in [
+            ('add_building', {}, 'hospital_units/add.html'),
+            ('edit_building', {'pk': building.pk}, 'hospital_units/edit.html'),
+            ('add_floor', {}, 'hospital_units/add.html'),
+            ('edit_floor', {'pk': floor.pk}, 'hospital_units/edit.html'),
+            ('add_department', {}, 'hospital_units/add.html'),
+            ('edit_department', {'pk': department.pk}, 'hospital_units/edit.html'),
+        ]:
+            response = self.client.get(reverse(url_name, kwargs=kwargs))
+            self.assertEqual(response.status_code, 200)
+            self.assertTemplateUsed(response, 'base.html')
+            self.assertTemplateUsed(response, template_name)
+            self.assertContains(response, 'for="id_')
+
+        for url_name in ('buildings', 'floors', 'departments'):
+            response = self.client.get(reverse(url_name))
+            self.assertEqual(response.status_code, 200)
+            self.assertNotContains(response, 'id="delete-form"')
+            self.assertContains(response, 'confirmDelete(this,')
+            self.assertContains(response, 'aria-label=')

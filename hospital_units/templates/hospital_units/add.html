@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+
+{% block title %}
+<span class="title">إضافة {% if 'buildings' in view.success_url %}مبنى{% elif 'floors' in view.success_url %}طابق{% elif 'departments' in view.success_url %}قسم{% else %}سجل{% endif %}</span>
+{% endblock title %}
+
+{% block content %}
+<div class="container-fluid" dir="rtl">
+  <div class="row justify-content-center">
+    <div class="col-12 col-md-10 col-lg-8 mx-auto">
+      <div class="card text-right">
+        <div class="card-header card-header-primary">
+          <h4 class="card-title mb-0">إضافة {% if 'buildings' in view.success_url %}مبنى{% elif 'floors' in view.success_url %}طابق{% elif 'departments' in view.success_url %}قسم{% else %}سجل{% endif %}</h4>
+        </div>
+        <div class="card-body">
+          <form method="POST">
+            {% csrf_token %}
+
+            {% if form.non_field_errors %}
+              <div class="alert alert-danger" role="alert">
+                {{ form.non_field_errors }}
+              </div>
+            {% endif %}
+
+            <h5 class="info-text mb-3">إدخال البيانات</h5>
+            <div class="row">
+              {% for field in form %}
+                <div class="{% if form.fields|length == 1 %}col-12{% else %}col-12 col-md-6{% endif %} mb-3">
+                  <label for="{{ field.id_for_label }}" class="font-weight-bold">
+                    {{ field.label }}
+                    {% if field.field.required %}<span class="text-danger" aria-hidden="true">*</span>{% endif %}
+                  </label>
+                  {{ field }}
+                  {% if field.errors %}
+                    <small class="text-danger d-block mt-1">{{ field.errors.0 }}</small>
+                  {% endif %}
+                </div>
+              {% endfor %}
+            </div>
+
+            <div class="text-center mt-3">
+              <button type="submit" class="btn btn-primary px-4">حفظ</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

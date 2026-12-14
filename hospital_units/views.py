@@ -135,7 +135,7 @@ class AddBuilding(SystemSetupRequiredMixin, CreateView):
     required_role_permissions = ('can_manage_buildings',)
     model = Building
     form_class = BuildingForm
-    template_name = 'add.html'
+    template_name = 'hospital_units/add.html'
     success_url = '/hospital_units/buildings'
 
     def form_valid(self, form):
@@ -156,7 +156,7 @@ class EditBuilding(SystemSetupRequiredMixin, UpdateView):
     required_role_permissions = ('can_manage_buildings',)
     model = Building
     form_class = BuildingForm
-    template_name = 'edit.html'
+    template_name = 'hospital_units/edit.html'
     success_url = '/hospital_units/buildings'
 
     def form_valid(self, form):
@@ -243,7 +243,7 @@ class AddFloor(SystemSetupRequiredMixin, CreateView):
     required_role_permissions = ('can_manage_floors',)
     model = Floor
     form_class = FloorForm
-    template_name = 'add.html'
+    template_name = 'hospital_units/add.html'
     success_url = '/hospital_units/floors'
 
     def form_valid(self, form):
@@ -265,7 +265,7 @@ class EditFloor(SystemSetupRequiredMixin, UpdateView):
     required_role_permissions = ('can_manage_floors',)
     model = Floor
     form_class = FloorForm
-    template_name = 'edit.html'
+    template_name = 'hospital_units/edit.html'
     success_url = '/hospital_units/floors'
 
     def form_valid(self, form):
@@ -375,7 +375,7 @@ class AddDepartment(SystemSetupRequiredMixin, CreateView):
     required_role_permissions = ('can_manage_departments',)
     model = Department
     form_class = DepartmentForm
-    template_name = 'add.html'
+    template_name = 'hospital_units/add.html'
     success_url = '/hospital_units/departments/'
 
     def form_valid(self, form):
@@ -399,7 +399,7 @@ class EditDepartment(SystemSetupRequiredMixin, UpdateView):
     required_role_permissions = ('can_manage_departments',)
     model = Department
     form_class = DepartmentForm
-    template_name = 'edit.html'
+    template_name = 'hospital_units/edit.html'
     success_url = '/hospital_units/departments/'
 
     def form_valid(self, form):
