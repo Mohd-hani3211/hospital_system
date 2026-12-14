@@ -3,7 +3,7 @@ from typing import Any
 
 from django.contrib.auth.models import AbstractBaseUser
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.db import models, transaction
+from django.db import IntegrityError, models, transaction
 from django.forms.models import BaseInlineFormSet
 from django.http import HttpRequest
 from django.utils import timezone
@@ -487,6 +487,33 @@ def _save_spare_parts(
         raise ValidationError("يجب إضافة قطعة غيار واحدة على الأقل.")
 
 
+def _lock_and_refresh(instance: models.Model) -> Any:
+    """Lock the DB row with SELECT ... FOR UPDATE and refresh fields in place."""
+    locked = type(instance).objects.select_for_update().get(pk=instance.pk)
+    for field in instance._meta.concrete_fields:
+        setattr(instance, field.attname, getattr(locked, field.attname))
+    instance._state.fields_cache.clear()
+    return instance
+
+
+def _lock_maintenance_request(maintenance_request: MaintenanceRequest) -> MaintenanceRequest:
+    return _lock_and_refresh(maintenance_request)
+
+
+def _lock_spare_part_request(spare_part_request: SparePartRequest) -> SparePartRequest:
+    return _lock_and_refresh(spare_part_request)
+
+
+def _save_with_duplicate_guard(instance: models.Model, duplicate_message: str) -> None:
+    """Validate and save inside a savepoint, converting IntegrityError into ValidationError."""
+    try:
+        with transaction.atomic():
+            instance.full_clean()
+            instance.save()
+    except IntegrityError as exc:
+        raise ValidationError(duplicate_message) from exc
+
+
 def record_audit_log(
     *,
     user: AbstractBaseUser | None,
@@ -574,6 +601,7 @@ def maintenance_request_update(
     request: HttpRequest | None = None,
 ) -> MaintenanceRequest:
     """Update a pending MaintenanceRequest after visibility/permission checks and log changes."""
+    maintenance_request = _lock_maintenance_request(maintenance_request)
     if not user_can_view_maintenance_request(actor, maintenance_request):
         raise PermissionDenied("عذراً، لا تمتلك صلاحية الوصول إلى طلب الصيانة هذا.")
     _require_permission(
@@ -614,6 +642,7 @@ def maintenance_request_delete(
     request: HttpRequest | None = None,
 ) -> None:
     """Delete a pending MaintenanceRequest after visibility/permission checks and log deletion."""
+    maintenance_request = _lock_maintenance_request(maintenance_request)
     if not user_can_view_maintenance_request(actor, maintenance_request):
         raise PermissionDenied("عذراً، لا تمتلك صلاحية الوصول إلى طلب الصيانة هذا.")
     _require_permission(
@@ -653,6 +682,7 @@ def maintenance_request_approve(
         'can_approve_maintenance',
         "عذراً، لا تمتلك صلاحية قبول طلبات الصيانة أو تكليف مهندس.",
     )
+    maintenance_request = _lock_maintenance_request(maintenance_request)
     if not user_can_view_maintenance_request(actor, maintenance_request):
         raise PermissionDenied("عذراً، لا تمتلك صلاحية الوصول إلى طلب الصيانة هذا.")
     if maintenance_request.status not in ('pending', 'reject_assignment'):
@@ -711,6 +741,7 @@ def maintenance_request_reject(
     normalized_cause = (cause or '').strip()
     if not normalized_cause:
         raise ValidationError({'cause': "سبب الرفض مطلوب"})
+    maintenance_request = _lock_maintenance_request(maintenance_request)
     if not user_can_view_maintenance_request(actor, maintenance_request):
         raise PermissionDenied("عذراً، لا تمتلك صلاحية الوصول إلى طلب الصيانة هذا.")
     _require_pending_status(
@@ -762,6 +793,7 @@ def maintenance_request_reject_assignment(
         'is_engineer',
         "عذراً، لا تمتلك صلاحية بدء تنفيذ طلبات الصيانة.",
     )
+    maintenance_request = _lock_maintenance_request(maintenance_request)
     if not user_can_view_maintenance_request(actor, maintenance_request):
         raise PermissionDenied("عذراً، لا تمتلك صلاحية الوصول إلى طلب الصيانة هذا.")
     _check_assigned_status_and_assigned_engineer(maintenance_request, actor)
@@ -799,6 +831,7 @@ def maintenance_request_accept_assignment(
         'is_engineer',
         "عذراً، لا تمتلك صلاحية بدء تنفيذ طلبات الصيانة.",
     )
+    maintenance_request = _lock_maintenance_request(maintenance_request)
     if not user_can_view_maintenance_request(actor, maintenance_request):
         raise PermissionDenied("عذراً، لا تمتلك صلاحية الوصول إلى طلب الصيانة هذا.")
     _check_assigned_status_and_assigned_engineer(maintenance_request, actor)
@@ -883,6 +916,7 @@ def complete_report_submit(
     request: HttpRequest | None = None,
 ) -> CompleteReport:
     """Create or resubmit a CompleteReport for a MaintenanceRequest and notify approvers."""
+    maintenance_request = _lock_maintenance_request(maintenance_request)
     if not user_can_view_maintenance_request(actor, maintenance_request):
         raise PermissionDenied("عذراً، لا تمتلك صلاحية الوصول إلى طلب الصيانة هذا.")
     permissions = _get_user_permissions_or_403(actor)
@@ -891,6 +925,17 @@ def complete_report_submit(
         raise PermissionDenied("عذراً، لا تمتلك صلاحية إضافة تقرير إنجاز.")
     if maintenance_request.assigned_technician != profile:
         raise PermissionDenied("لا يمكن إضافة تقرير إنجاز لطلب غير مسند إليك.")
+
+    report = (
+        CompleteReport.objects.select_for_update()
+        .filter(maintenance_request=maintenance_request)
+        .order_by('-id')
+        .first()
+    )
+    if maintenance_request.status == MAINTENANCE_REPORT_WAITING_STATUS or (
+        report is not None and maintenance_request.status != 'completed_report_rejected'
+    ):
+        raise ValidationError("تم تقديم تقرير إنجاز لهذا الطلب مسبقاً.")
     if maintenance_request.status not in (
         'accept_assignment_start_progress',
         'obtained_parts',
@@ -902,7 +947,6 @@ def complete_report_submit(
     if not normalized_text:
         raise ValidationError({'complete_report': "نص تقرير الإنجاز مطلوب."})
 
-    report = maintenance_request.completed_report.order_by('-id').first()
     old_maintenance_status = maintenance_request.status
     if report is None:
         report = CompleteReport(
@@ -913,8 +957,7 @@ def complete_report_submit(
             acceptance=0,
             status=REPORT_WAITING_STATUS,
         )
-        report.full_clean()
-        report.save()
+        _save_with_duplicate_guard(report, "تم تقديم تقرير إنجاز لهذا الطلب مسبقاً.")
         audit_action = AuditLog.ACTION_CREATE
         old_report_data = None
     else:
@@ -966,12 +1009,27 @@ def _resolve_report_target(
     report: CompleteReport | None,
 ) -> tuple[MaintenanceRequest, CompleteReport | None]:
     if report is not None:
-        target_maintenance = maintenance_request or report.maintenance_request
-        return target_maintenance, report
+        if maintenance_request is not None:
+            target_maintenance = _lock_maintenance_request(maintenance_request)
+        else:
+            target_maintenance = MaintenanceRequest.objects.select_for_update().get(
+                pk=report.maintenance_request_id,
+            )
+        locked_report = _lock_and_refresh(report)
+        locked_report.maintenance_request = target_maintenance
+        return target_maintenance, locked_report
     if maintenance_request is None:
         raise ValidationError("يجب تحديد طلب الصيانة أو تقرير الإنجاز.")
-    latest_report = maintenance_request.completed_report.order_by('-id').first()
-    return maintenance_request, latest_report
+    target_maintenance = _lock_maintenance_request(maintenance_request)
+    latest_report = (
+        CompleteReport.objects.select_for_update()
+        .filter(maintenance_request=target_maintenance)
+        .order_by('-id')
+        .first()
+    )
+    if latest_report is not None:
+        latest_report.maintenance_request = target_maintenance
+    return target_maintenance, latest_report
 
 
 @transaction.atomic
@@ -1013,10 +1071,9 @@ def complete_report_approve(
     ):
         raise PermissionDenied("لا يمكن تعميد التقرير قبل اكتمال التعميدات السابقة أو بعد تعميدك له.")
     if current_report_level and target_report.approvals.filter(
-        approver=actor,
         approval_level=current_report_level,
     ).exists():
-        raise PermissionDenied("لا يمكنك تعميد التقرير أكثر من مرة.")
+        raise ValidationError("تم تعميد تقرير الإنجاز في هذه المرحلة مسبقاً.")
 
     old_report_data = {'status': target_report.status, 'acceptance': target_report.acceptance}
     old_maintenance_status = target_maintenance.status
@@ -1027,8 +1084,7 @@ def complete_report_approve(
         **_approval_record_metadata(report_authorization),
         decision='accepted',
     )
-    approval.full_clean()
-    approval.save()
+    _save_with_duplicate_guard(approval, "تم تعميد تقرير الإنجاز في هذه المرحلة مسبقاً.")
 
     target_report.acceptance = max(target_report.acceptance, current_report_level.order_number)
     if _is_workflow_complete(target_report.acceptance, ApprovalWorkflow.ACHIEVEMENT_REPORT):
@@ -1110,10 +1166,9 @@ def complete_report_reject(
     ):
         raise PermissionDenied("لا يمكنك رفض التقرير في مرحلة التعميد الحالية.")
     if current_report_level and target_report.approvals.filter(
-        approver=actor,
         approval_level=current_report_level,
     ).exists():
-        raise PermissionDenied("لا يمكنك اتخاذ قرار على تقرير الإنجاز أكثر من مرة.")
+        raise ValidationError("تم اتخاذ قرار على تقرير الإنجاز في هذه المرحلة مسبقاً.")
 
     normalized_cause = (cause or '').strip()
     if not normalized_cause:
@@ -1129,8 +1184,7 @@ def complete_report_reject(
         decision='rejected',
         reason=normalized_cause,
     )
-    approval.full_clean()
-    approval.save()
+    _save_with_duplicate_guard(approval, "تم اتخاذ قرار على تقرير الإنجاز في هذه المرحلة مسبقاً.")
 
     target_report.status = 'rejected'
     target_report.is_rejected = True
@@ -1255,6 +1309,7 @@ def spare_part_request_create(
     request: HttpRequest | None = None,
 ) -> SparePartRequest:
     """Create a SparePartRequest and its SpareParts items, sync status, notify, and log."""
+    maintenance_request = _lock_maintenance_request(maintenance_request)
     if not user_can_view_maintenance_request(actor, maintenance_request):
         raise PermissionDenied("عذراً، لا تمتلك صلاحية الوصول إلى طلب الصيانة هذا.")
     _require_permission(
@@ -1324,6 +1379,7 @@ def spare_part_request_update(
     request: HttpRequest | None = None,
 ) -> SparePartRequest:
     """Update or resubmit a pending/rejected SparePartRequest and its items, sync status, notify, and log."""
+    spare_part_request = _lock_spare_part_request(spare_part_request)
     if not user_can_view_spare_part_request(actor, spare_part_request):
         raise PermissionDenied("عذراً، لا تمتلك صلاحية الوصول إلى طلب قطع الغيار هذا.")
     _require_permission(
@@ -1436,6 +1492,7 @@ def spare_part_request_mark_purchase_available(
     request: HttpRequest | None = None,
 ) -> SparePartRequest:
     """Mark an approved purchase requisition's spare parts as bought/available."""
+    spare_part_request = _lock_spare_part_request(spare_part_request)
     if not user_can_view_spare_part_request(actor, spare_part_request):
         raise PermissionDenied("عذراً، لا تمتلك صلاحية الوصول إلى طلب قطع الغيار هذا.")
     permissions = _get_user_permissions_or_403(actor)
@@ -1477,6 +1534,7 @@ def spare_part_request_issue_from_store(
     request: HttpRequest | None = None,
 ) -> SparePartRequest:
     """Issue approved spare parts from store and move the request to awaiting engineer confirmation."""
+    spare_part_request = _lock_spare_part_request(spare_part_request)
     if not user_can_view_spare_part_request(actor, spare_part_request):
         raise PermissionDenied("عذراً، لا تمتلك صلاحية الوصول إلى طلب قطع الغيار هذا.")
     permissions = _get_user_permissions_or_403(actor)
@@ -1526,6 +1584,7 @@ def spare_part_request_confirm_issuance(
     request: HttpRequest | None = None,
 ) -> SparePartRequest:
     """Confirm spare part receipt/issuance by the requesting engineer and update maintenance status."""
+    spare_part_request = _lock_spare_part_request(spare_part_request)
     if not user_can_view_spare_part_request(actor, spare_part_request):
         raise PermissionDenied("عذراً، لا تمتلك صلاحية الوصول إلى طلب قطع الغيار هذا.")
     permissions = _get_user_permissions_or_403(actor)
@@ -1570,6 +1629,7 @@ def approve_spare_part_request(
     request: HttpRequest | None = None,
 ) -> SparePartRequest:
     """Execute spare part workflow approval or post-approval transition (mark_available, issue, confirm_issuance)."""
+    spare_part_request = _lock_spare_part_request(spare_part_request)
     if not user_can_view_spare_part_request(actor, spare_part_request):
         raise PermissionDenied("عذراً، لا تمتلك صلاحية الوصول إلى طلب قطع الغيار هذا.")
     permissions = _get_user_permissions_or_403(actor)
@@ -1606,11 +1666,6 @@ def approve_spare_part_request(
         current_level,
         requested_approval_mode,
     )
-    if current_level and spare_part_request.approvals.filter(
-        approver=actor,
-        approval_level=current_level,
-    ).exists():
-        raise PermissionDenied("لا يمكنك تعميد طلب قطع الغيار أكثر من مرة.")
 
     settings = _get_spare_part_approval_settings(spare_part_request)
     permission_name = settings['permission_name']
@@ -1618,6 +1673,10 @@ def approve_spare_part_request(
         raise PermissionDenied("عذراً، لا تمتلك الصلاحية للقيام بهذا الإجراء.")
     if current_level is None or not authorization['allowed']:
         raise PermissionDenied("لا يمكن تعميد الطلب قبل اكتمال التعميدات السابقة.")
+    if current_level and spare_part_request.approvals.filter(
+        approval_level=current_level,
+    ).exists():
+        raise ValidationError("تم تعميد طلب قطع الغيار في هذه المرحلة مسبقاً.")
 
     old_status = spare_part_request.status
     old_acceptance = spare_part_request.acceptance
@@ -1628,8 +1687,7 @@ def approve_spare_part_request(
         **_approval_record_metadata(authorization),
         decision='accepted',
     )
-    approval.full_clean()
-    approval.save()
+    _save_with_duplicate_guard(approval, "تم تعميد طلب قطع الغيار في هذه المرحلة مسبقاً.")
 
     spare_part_request.acceptance = max(spare_part_request.acceptance, current_level.order_number)
     spare_part_request.spare_parts.exclude(is_rejected=True).update(
@@ -1685,6 +1743,7 @@ def reject_spare_part_request(
     request: HttpRequest | None = None,
 ) -> SparePartRequest:
     """Reject an entire SparePartRequest or reject selected items while advancing remaining items."""
+    spare_part_request = _lock_spare_part_request(spare_part_request)
     if not user_can_view_spare_part_request(actor, spare_part_request):
         raise PermissionDenied("عذراً، لا تمتلك صلاحية الوصول إلى طلب قطع الغيار هذا.")
     permissions = _get_user_permissions_or_403(actor)
@@ -1706,10 +1765,9 @@ def reject_spare_part_request(
     if not can_reject or current_level is None or not authorization['allowed']:
         raise PermissionDenied("عذراً، لا تمتلك الصلاحية للقيام بهذا الإجراء.")
     if current_level and spare_part_request.approvals.filter(
-        approver=actor,
         approval_level=current_level,
     ).exists():
-        raise PermissionDenied("لا يمكنك اتخاذ قرار على طلب قطع الغيار أكثر من مرة.")
+        raise ValidationError("تم اتخاذ قرار على طلب قطع الغيار في هذه المرحلة مسبقاً.")
 
     normalized_cause = (cause or '').strip()
     if not normalized_cause:
@@ -1730,8 +1788,7 @@ def reject_spare_part_request(
         decision='rejected',
         reason=normalized_cause,
     )
-    approval.full_clean()
-    approval.save()
+    _save_with_duplicate_guard(approval, "تم اتخاذ قرار على طلب قطع الغيار في هذه المرحلة مسبقاً.")
 
     if raw_rejected_ids:
         order = current_level.order_number if current_level else spare_part_request.acceptance

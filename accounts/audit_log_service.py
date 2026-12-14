@@ -1,6 +1,7 @@
 from decimal import Decimal
 from pathlib import Path
 
+from django.db import transaction
 from django.forms.models import model_to_dict
 from django.utils import timezone
 
@@ -50,17 +51,18 @@ def create_audit_log(user, action_type, instance, old_data=None, new_data=None, 
     object_repr = str(instance)[:255] if instance is not None else ''
 
     try:
-        return AuditLog.objects.create(
-            user=user,
-            action_type=action_type,
-            model_name=model_name,
-            object_id=object_id,
-            object_repr=object_repr,
-            old_data=old_data or None,
-            new_data=new_data or None,
-            description=description or '',
-            ip_address=get_client_ip(request),
-        )
+        with transaction.atomic():
+            return AuditLog.objects.create(
+                user=user,
+                action_type=action_type,
+                model_name=model_name,
+                object_id=object_id,
+                object_repr=object_repr,
+                old_data=old_data or None,
+                new_data=new_data or None,
+                description=description or '',
+                ip_address=get_client_ip(request),
+            )
     except Exception:
         return None
 

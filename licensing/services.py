@@ -11,10 +11,11 @@ from cryptography.hazmat.primitives.asymmetric import padding
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from django.conf import settings
 from django.core.cache import cache
-from django.db import transaction
+from django.core.exceptions import ValidationError
+from django.db import IntegrityError, transaction
 
 from .models import ActiveLicense, LicenseRequest, SystemIntegrity
-from .selectors import get_active_license, get_active_system_integrity
+from .selectors import get_active_license
 from .system_init import (
     generate_encryption_keypair,
     get_secure_storage_paths,
@@ -183,6 +184,20 @@ def create_license_request_bundle(
     organization_name: str = '',
 ) -> tuple[dict[str, Any], str, LicenseRequest]:
     """Create a LicenseRequest row and return the encrypted .licreq bundle and filename."""
+    if record is None:
+        raise ValueError('لا يوجد سجل نظام نشط لاستحداث طلب الترخيص.')
+
+    locked_record = SystemIntegrity.objects.select_for_update().filter(pk=record.pk).first()
+    if locked_record is not None:
+        record = locked_record
+
+    if request_type == LicenseRequest.LICENSE_TRIAL and (
+        LicenseRequest.objects.select_for_update()
+        .filter(hwid_hash=record.fingerprint, request_type=LicenseRequest.LICENSE_TRIAL)
+        .exists()
+    ):
+        raise ValidationError('تم استخدام التجربة المجانية لهذا الجهاز سابقًا، ولا يمكن طلبها مرة أخرى.')
+
     payload = build_request_payload(
         record=record,
         request_type=request_type,
@@ -198,15 +213,23 @@ def create_license_request_bundle(
         else None
     )
 
-    license_request = LicenseRequest.objects.create(
-        system_id=record.system_id,
-        hwid_hash=record.fingerprint,
-        request_type=request_type,
-        organization_name=organization_name,
-        expires_at=expires_at,
-        notes='Generated via licensing request flow.',
-        is_trial_used=(request_type == LicenseRequest.LICENSE_TRIAL),
-    )
+    try:
+        with transaction.atomic():
+            license_request = LicenseRequest.objects.create(
+                system_id=record.system_id,
+                hwid_hash=record.fingerprint,
+                request_type=request_type,
+                organization_name=organization_name,
+                expires_at=expires_at,
+                notes='Generated via licensing request flow.',
+                is_trial_used=(request_type == LicenseRequest.LICENSE_TRIAL),
+            )
+    except IntegrityError as exc:
+        if request_type == LicenseRequest.LICENSE_TRIAL:
+            raise ValidationError(
+                'تم استخدام التجربة المجانية لهذا الجهاز سابقًا، ولا يمكن طلبها مرة أخرى.'
+            ) from exc
+        raise ValidationError('تعذر إنشاء طلب الترخيص بسبب تعارض في البيانات. يرجى المحاولة مرة أخرى.') from exc
     return encrypted_bundle, file_name, license_request
 
 
@@ -218,7 +241,12 @@ def activate_license_from_payload(
     """Verify an uploaded license payload, activate it in DB, and update status cache."""
     verified_payload = verify_uploaded_license(payload=payload)
 
-    record = get_active_system_integrity()
+    record = (
+        SystemIntegrity.objects.select_for_update()
+        .filter(is_active=True)
+        .order_by('-created_at')
+        .first()
+    )
     if record is None:
         raise ValueError('لا يوجد سجل نظام نشط لتفعيل الترخيص عليه.')
 
@@ -239,19 +267,23 @@ def activate_license_from_payload(
     if end_date and end_date <= datetime.now(dt_timezone.utc):
         raise ValueError('تم انتهاء صلاحية ملف الترخيص.')
 
-    ActiveLicense.objects.update_or_create(
-        system_id=record.system_id,
-        defaults={
-            'hwid_hash': record.fingerprint,
-            'license_type': verified_payload.get('license_type', LicenseRequest.LICENSE_MONTHLY),
-            'organization_name': verified_payload.get('organization_name', ''),
-            'start_date': start_date,
-            'end_date': end_date,
-            'signature': verified_payload.get('signature', ''),
-            'is_active': True,
-            'raw_payload': verified_payload,
-        },
-    )
+    try:
+        with transaction.atomic():
+            ActiveLicense.objects.select_for_update().update_or_create(
+                system_id=record.system_id,
+                defaults={
+                    'hwid_hash': record.fingerprint,
+                    'license_type': verified_payload.get('license_type', LicenseRequest.LICENSE_MONTHLY),
+                    'organization_name': verified_payload.get('organization_name', ''),
+                    'start_date': start_date,
+                    'end_date': end_date,
+                    'signature': verified_payload.get('signature', ''),
+                    'is_active': True,
+                    'raw_payload': verified_payload,
+                },
+            )
+    except IntegrityError as exc:
+        raise ValidationError('تعذر تفعيل الترخيص بسبب تفعيل متزامن لنفس النظام. يرجى المحاولة مرة أخرى.') from exc
 
     cache.set(LICENSE_STATUS_CACHE_KEY, True, timeout=LICENSE_STATUS_CACHE_TIMEOUT)
     active_license = get_active_license(system_id=record.system_id, active_only=False)

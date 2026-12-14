@@ -3,6 +3,7 @@ from unittest.mock import patch
 from django.contrib.auth.models import User
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
+from django.db.models.query import QuerySet
 from django.test import TestCase
 from django.urls import reverse
 
@@ -129,6 +130,46 @@ class HospitalUnitsServicesTests(HospitalUnitsTestMixin, TestCase):
         )
         with self.assertRaises(ValidationError):
             services.department_delete(department=department, user=self.admin)
+
+    def test_name_fields_have_db_index_enabled(self):
+        self.assertTrue(Building._meta.get_field('name').db_index)
+        self.assertTrue(Floor._meta.get_field('name').db_index)
+        self.assertTrue(Department._meta.get_field('name').db_index)
+
+    def test_lock_safe_delete_guards_and_missing_target_validation(self):
+        building = services.building_create(name='Locked Building', user=self.admin)
+        floor = services.floor_create(building=building, name='Locked Floor', user=self.admin)
+        department = services.department_create(floor=floor, name='Locked Dept', user=self.admin)
+
+        with patch.object(
+            QuerySet,
+            'select_for_update',
+            autospec=True,
+            side_effect=QuerySet.select_for_update,
+        ) as lock_spy:
+            with self.assertRaises(ValidationError):
+                services.building_delete(building=building, user=self.admin)
+            with self.assertRaises(ValidationError):
+                services.floor_delete(floor=floor, user=self.admin)
+            self.assertEqual(lock_spy.call_count, 2)
+            for call in lock_spy.call_args_list:
+                self.assertEqual(call.kwargs, {})
+
+        self.assertTrue(Building.objects.filter(pk=building.pk).exists())
+        self.assertTrue(Floor.objects.filter(pk=floor.pk).exists())
+        self.assertFalse(AuditLog.objects.filter(action_type=AuditLog.ACTION_DELETE).exists())
+
+        services.department_delete(department=department, user=self.admin)
+        with self.assertRaises(ValidationError):
+            services.department_delete(department=department, user=self.admin)
+
+        services.floor_delete(floor=floor, user=self.admin)
+        with self.assertRaises(ValidationError):
+            services.floor_delete(floor=floor, user=self.admin)
+
+        services.building_delete(building=building, user=self.admin)
+        with self.assertRaises(ValidationError):
+            services.building_delete(building=building, user=self.admin)
 
 
 class HospitalUnitsViewsTests(HospitalUnitsTestMixin, TestCase):

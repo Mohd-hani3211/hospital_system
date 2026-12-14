@@ -8,12 +8,14 @@ from django.contrib.auth.models import Permission, User
 from django.core.cache import cache
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import DatabaseError, IntegrityError, connection, transaction
 from django.http import Http404
 from django.test import RequestFactory, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
 from accounts import selectors, services
+from accounts.audit_log_service import create_audit_log
 from accounts.forms import JobTitlePermissionForm
 from accounts.models import (
     ApprovalDelegation,
@@ -781,6 +783,64 @@ class AccountsServicesTests(AccountsTestMixin, TestCase):
             self.assertFalse(backup_path.exists())
             with self.assertRaises(ValidationError):
                 services.backup_delete(filename=backup_path.name, actor=self.admin_user)
+
+    def test_audit_log_failure_inside_atomic_does_not_abort_outer_transaction(self):
+        with transaction.atomic():
+            kept_before = Specialty.objects.create(name='BeforeAuditFailure', description='keep')
+            # Real DB NOT NULL constraint failure on action_type=None inside create_audit_log savepoint
+            result_db_error = create_audit_log(
+                self.admin_user,
+                None,
+                kept_before,
+                description='Real DB IntegrityError should be isolated to savepoint',
+            )
+            self.assertIsNone(result_db_error)
+            self.assertFalse(connection.needs_rollback)
+
+            with patch.object(AuditLog.objects, 'create', side_effect=DatabaseError('Simulated DB failure')):
+                result_mock_error = create_audit_log(
+                    self.admin_user,
+                    AuditLog.ACTION_CREATE,
+                    kept_before,
+                    description='Simulated DB error should be isolated to savepoint',
+                )
+            self.assertIsNone(result_mock_error)
+            self.assertFalse(connection.needs_rollback)
+
+            kept_after = Specialty.objects.create(name='AfterAuditFailure', description='keep')
+
+        self.assertTrue(Specialty.objects.filter(pk=kept_before.pk).exists())
+        self.assertTrue(Specialty.objects.filter(pk=kept_after.pk).exists())
+
+    def test_duplicate_approval_level_constraint_and_service_integrity_conversion(self):
+        role_a, _ = self.create_job_permission('Unique Approver A')
+        role_b, _ = self.create_job_permission('Unique Approver B')
+
+        services.add_approval_level(workflow_type=ApprovalWorkflow.PURCHASE, job_title_id=role_a.pk)
+
+        with self.assertRaises(ValidationError):
+            services.add_approval_level(workflow_type=ApprovalWorkflow.PURCHASE, job_title_id=role_a.pk)
+
+        duplicate_level = ApprovalLevel(
+            workflow_type=ApprovalWorkflow.PURCHASE,
+            order_number=2,
+            job_title=role_a,
+        )
+        with self.assertRaises(ValidationError):
+            duplicate_level.full_clean()
+
+        self.assertTrue(
+            any(
+                constraint.name == 'unique_approval_level_job_title_per_workflow'
+                for constraint in ApprovalLevel._meta.constraints
+            )
+        )
+
+        # Simulated concurrent IntegrityError during ApprovalLevel.save() converts cleanly to ValidationError
+        with patch.object(ApprovalLevel, 'save', side_effect=IntegrityError('duplicate key value')):
+            with self.assertRaises(ValidationError):
+                services.add_approval_level(workflow_type=ApprovalWorkflow.PURCHASE, job_title_id=role_b.pk)
+        self.assertFalse(connection.needs_rollback)
 
 
 class AccountsViewsTests(AccountsTestMixin, TestCase):

@@ -58,10 +58,10 @@ class MaintenanceRequest(models.Model):
 
     # 4. حالة الطلب ووقته
     status = models.CharField(max_length=50, choices=STATUS_CHOICES, default='pending', verbose_name="حالة الطلب")
-    priority = models.CharField(max_length=20, choices=PRIORITY_CHOICES, default='medium', verbose_name="الأولوية")
+    priority = models.CharField(max_length=20, choices=PRIORITY_CHOICES, default='medium', db_index=True, verbose_name="الأولوية")
     
     # rejected fields
-    is_rejected=models.BooleanField("رفض القطعه", default=False)
+    is_rejected=models.BooleanField("رفض القطعه", default=False, db_index=True)
     cause=models.CharField("سبب الرفض", null= True , max_length=1000 ,blank=True)
     rejected_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='rejected_maintenance_requests', verbose_name="رفض بواسطة")
     rejected_reason = models.CharField("سبب الرفض", null=True, max_length=1000, blank=True)
@@ -71,7 +71,7 @@ class MaintenanceRequest(models.Model):
     # التواريخ (تلقائية)
     created_at = models.DateTimeField(auto_now_add=True, verbose_name="تاريخ تقديم الطلب")
     updated_at = models.DateTimeField(auto_now=True, verbose_name="تاريخ آخر تحديث")
-    completed_at = models.DateTimeField(null=True, blank=True, verbose_name="تاريخ الانتهاء")
+    completed_at = models.DateTimeField(null=True, blank=True, db_index=True, verbose_name="تاريخ الانتهاء")
 
     class Meta:
         verbose_name = "طلب صيانة"
@@ -79,6 +79,12 @@ class MaintenanceRequest(models.Model):
         ordering = ['-created_at'] # الترتيب من الأحدث للأقدم افتراضياً
         permissions = [
             ('can_view_dashboard', 'Can view maintenance dashboard'),
+        ]
+        indexes = [
+            models.Index(fields=['status', '-created_at']),
+            models.Index(fields=['department', 'status', '-created_at']),
+            models.Index(fields=['assigned_technician', 'status', '-created_at']),
+            models.Index(fields=['created_at', 'status']),
         ]
 
     def __str__(self):
@@ -100,15 +106,27 @@ class complete_report(models.Model):
     status = models.CharField("الحالة", max_length=50, choices=report_statuses, default='awaiting_acceptenace')
 
     # rejected fields
-    is_rejected=models.BooleanField("رفض تقرير الانجاز", default=False)
+    is_rejected=models.BooleanField("رفض تقرير الانجاز", default=False, db_index=True)
     cause=models.CharField("سبب الرفض", null= True , max_length=1000 ,blank=True)
     rejected_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='rejected_complete_reports', verbose_name="رفض بواسطة")
     rejected_reason = models.CharField("سبب الرفض", null=True, max_length=1000, blank=True)
     rejected_at = models.DateTimeField(null=True, blank=True, verbose_name="تاريخ الرفض")
 
-    acceptance = models.IntegerField( validators=[MinValueValidator(0)], default=0,verbose_name=" مستوائ التعميد")
-    created_at = models.DateTimeField(auto_now_add=True, verbose_name="تاريخ إنشاء التقرير")
+    acceptance = models.IntegerField( validators=[MinValueValidator(0)], default=0, db_index=True, verbose_name=" مستوائ التعميد")
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True, verbose_name="تاريخ إنشاء التقرير")
     updated_at = models.DateTimeField(auto_now=True, verbose_name="تاريخ آخر تحديث")
+
+    class Meta:
+        indexes = [
+            models.Index(fields=['status', '-created_at']),
+            models.Index(fields=['status', 'acceptance']),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=['maintenance_request'],
+                name='unique_complete_report_per_maintenance_request',
+            ),
+        ]
 
 
 
@@ -148,18 +166,24 @@ class SparePartRequest(models.Model):
 
 
 
-    acceptance = models.IntegerField( validators=[MinValueValidator(0)], default=0,verbose_name=" مستوائ التعميد")
+    acceptance = models.IntegerField( validators=[MinValueValidator(0)], default=0, db_index=True, verbose_name=" مستوائ التعميد")
 
 
 
 
     created_at = models.DateTimeField(auto_now_add=True, verbose_name="تاريخ تقديم الطلب")
     updated_at = models.DateTimeField(auto_now=True, verbose_name="تاريخ آخر تحديث")
-    completed_at = models.DateTimeField(null=True, blank=True, verbose_name="تاريخ الانتهاء")
+    completed_at = models.DateTimeField(null=True, blank=True, db_index=True, verbose_name="تاريخ الانتهاء")
 
     class Meta:
         verbose_name = "قطعة غيار مطلوبة"
         verbose_name_plural = "قطع الغيار المطلوبة"
+        indexes = [
+            models.Index(fields=['status', '-created_at']),
+            models.Index(fields=['maintenance_request', 'status']),
+            models.Index(fields=['engineer', 'status']),
+            models.Index(fields=['order_kind', 'status']),
+        ]
 
     def __str__(self):
         return f"طلب قطع غيار رقم {self.id} - طلب صيانة رقم {self.maintenance_request.id}"
@@ -198,12 +222,18 @@ class SpareParts(models.Model):
     part_name = models.CharField(max_length=100, verbose_name="اسم قطعة الغيار")
     quantity = models.PositiveIntegerField(verbose_name="الكمية المطلوبة")
 
-    acceptance = models.IntegerField( validators=[MinValueValidator(0)], default=0,verbose_name=" مستوائ التعميد")
+    acceptance = models.IntegerField( validators=[MinValueValidator(0)], default=0, db_index=True, verbose_name=" مستوائ التعميد")
 
     # value 1 means confirmed, -1 means rejected, 0 means not confirmed
     Issued_confirmation= models.IntegerField( validators=[MinValueValidator(-1), MaxValueValidator(1)], default=0,verbose_name=" مستوائ التعميد")
 
-    is_rejected=models.BooleanField("رفض القطعه", default=False)
+    is_rejected=models.BooleanField("رفض القطعه", default=False, db_index=True)
+
+    class Meta:
+        indexes = [
+            models.Index(fields=['order', 'is_rejected']),
+            models.Index(fields=['order', 'acceptance']),
+        ]
 
 
 class SparePartApproval(models.Model):
@@ -225,13 +255,18 @@ class SparePartApproval(models.Model):
     required_job_title = models.ForeignKey('accounts.JobTitle', on_delete=models.SET_NULL, null=True, blank=True, related_name='required_spare_part_approvals')
     approval_mode = models.CharField(max_length=20, choices=APPROVAL_MODE_CHOICES, default=APPROVAL_MODE_NORMAL)
     delegated_for_job_title = models.ForeignKey('accounts.JobTitle', on_delete=models.SET_NULL, null=True, blank=True, related_name='delegated_spare_part_approvals')
-    decision = models.CharField(max_length=20, choices=DECISION_CHOICES, verbose_name="القرار")
+    decision = models.CharField(max_length=20, choices=DECISION_CHOICES, db_index=True, verbose_name="القرار")
     reason = models.CharField(max_length=1000, null=True, blank=True, verbose_name="سبب الرفض")
-    created_at = models.DateTimeField(auto_now_add=True, verbose_name="تاريخ القرار")
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True, verbose_name="تاريخ القرار")
 
     class Meta:
         verbose_name = "تعميد طلب قطع غيار"
         verbose_name_plural = "تعميدات طلبات قطع الغيار"
+        indexes = [
+            models.Index(fields=['request', 'decision']),
+            models.Index(fields=['approver', '-created_at']),
+            models.Index(fields=['decision', '-created_at']),
+        ]
         constraints = [
             models.UniqueConstraint(
                 fields=['request', 'approval_level'],
@@ -260,13 +295,18 @@ class CompleteReportApproval(models.Model):
     required_job_title = models.ForeignKey('accounts.JobTitle', on_delete=models.SET_NULL, null=True, blank=True, related_name='required_complete_report_approvals')
     approval_mode = models.CharField(max_length=20, choices=APPROVAL_MODE_CHOICES, default=APPROVAL_MODE_NORMAL)
     delegated_for_job_title = models.ForeignKey('accounts.JobTitle', on_delete=models.SET_NULL, null=True, blank=True, related_name='delegated_complete_report_approvals')
-    decision = models.CharField(max_length=20, choices=DECISION_CHOICES, verbose_name="القرار")
+    decision = models.CharField(max_length=20, choices=DECISION_CHOICES, db_index=True, verbose_name="القرار")
     reason = models.CharField(max_length=1000, null=True, blank=True, verbose_name="سبب الرفض")
-    created_at = models.DateTimeField(auto_now_add=True, verbose_name="تاريخ القرار")
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True, verbose_name="تاريخ القرار")
 
     class Meta:
         verbose_name = "تعميد تقرير إنجاز"
         verbose_name_plural = "تعميدات تقارير الإنجاز"
+        indexes = [
+            models.Index(fields=['report', 'decision']),
+            models.Index(fields=['approver', '-created_at']),
+            models.Index(fields=['decision', '-created_at']),
+        ]
         constraints = [
             models.UniqueConstraint(
                 fields=['report', 'approval_level'],
@@ -331,7 +371,8 @@ class Notification(models.Model):
         verbose_name_plural = "الإشعارات"
         ordering = ['-created_at']
         indexes = [
-            models.Index(fields=['recipient']),
+            models.Index(fields=['recipient', 'is_read', '-created_at']),
+            models.Index(fields=['recipient', '-created_at']),
             models.Index(fields=['recipient', 'is_read']),
             models.Index(fields=['created_at']),
         ]

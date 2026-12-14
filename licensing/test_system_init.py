@@ -8,7 +8,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 from django.core.cache import cache
+from django.core.exceptions import ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import IntegrityError, transaction
 from django.test import Client, SimpleTestCase, TestCase, override_settings
 
 from cryptography.hazmat.primitives import serialization
@@ -470,6 +472,146 @@ class LicensingSelectorsAndServicesTests(TestCase):
             updated_count = services.deactivate_system_licenses(system_id=system_id)
             assert updated_count == 1
             assert selectors.get_active_license(system_id=system_id, active_only=True) is None
+
+    def test_duplicate_trial_request_raises_validation_error_in_service_and_view(self):
+        from django.contrib.auth import get_user_model
+        from django.contrib.messages import get_messages
+        from licensing import services
+
+        with tempfile.TemporaryDirectory() as tmpdir, patch.dict(os.environ, {'SERVICING_KEY_DIR': tmpdir}):
+            system_id = str(uuid.uuid4())
+            keys = generate_encryption_keypair(force=True)
+            fingerprint = build_server_fingerprint(system_id=system_id)['sha256_fingerprint']
+            signature = sign_system_payload(system_id, fingerprint, keys['private_key'])
+            record = SystemIntegrity.objects.create(
+                system_id=system_id,
+                fingerprint=fingerprint,
+                signature=signature,
+                public_key=keys['public_key'].decode('utf-8'),
+                hardware_identity={},
+                is_active=True,
+            )
+
+            # First trial request succeeds; non-trial requests remain repeatable
+            services.create_license_request_bundle(
+                record=record,
+                request_type=LicenseRequest.LICENSE_TRIAL,
+                organization_name='Hospital Trial',
+            )
+            services.create_license_request_bundle(
+                record=record,
+                request_type=LicenseRequest.LICENSE_MONTHLY,
+                organization_name='Hospital Monthly 1',
+            )
+            services.create_license_request_bundle(
+                record=record,
+                request_type=LicenseRequest.LICENSE_MONTHLY,
+                organization_name='Hospital Monthly 2',
+            )
+
+            # Second trial request via service raises ValidationError cleanly (never IntegrityError)
+            with self.assertRaises(ValidationError) as ctx:
+                services.create_license_request_bundle(
+                    record=record,
+                    request_type=LicenseRequest.LICENSE_TRIAL,
+                    organization_name='Hospital Trial Again',
+                )
+            assert 'التجربة المجانية' in str(ctx.exception)
+            assert (
+                LicenseRequest.objects.filter(
+                    hwid_hash=fingerprint,
+                    request_type=LicenseRequest.LICENSE_TRIAL,
+                ).count()
+                == 1
+            )
+
+            # Even if a race bypasses the pre-check and hits DB IntegrityError, service raises ValidationError
+            with (
+                patch('licensing.services.LicenseRequest.objects.create', side_effect=IntegrityError('duplicate trial')),
+                patch('django.db.models.query.QuerySet.exists', return_value=False),
+            ):
+                with self.assertRaises(ValidationError) as race_ctx:
+                    services.create_license_request_bundle(
+                        record=record,
+                        request_type=LicenseRequest.LICENSE_TRIAL,
+                        organization_name='Hospital Race',
+                    )
+                assert 'التجربة المجانية' in str(race_ctx.exception)
+
+            # View handles ValidationError cleanly (returns 200 with error message, never 500)
+            user = get_user_model().objects.create_superuser(
+                'trialadmin',
+                'trialadmin@example.com',
+                'StrongPass123!',
+            )
+            client = Client()
+            client.force_login(user)
+
+            normal_dup_resp = client.post(
+                '/licensing/request/',
+                {'request_type': LicenseRequest.LICENSE_TRIAL, 'organization_name': 'Hospital Trial'},
+            )
+            assert normal_dup_resp.status_code == 200
+            normal_msgs = [str(m) for m in get_messages(normal_dup_resp.wsgi_request)]
+            assert any('التجربة المجانية' in msg for msg in normal_msgs)
+
+            with patch('licensing.views.selectors.has_used_trial_request', return_value=False):
+                race_view_resp = client.post(
+                    '/licensing/request/',
+                    {'request_type': LicenseRequest.LICENSE_TRIAL, 'organization_name': 'Hospital Trial Race'},
+                )
+            assert race_view_resp.status_code == 200
+            race_msgs = [str(m) for m in get_messages(race_view_resp.wsgi_request)]
+            assert any('التجربة المجانية' in msg for msg in race_msgs)
+
+    def test_concurrent_activation_integrity_error_raises_validation_error_and_view_handles_it(self):
+        from django.contrib.auth import get_user_model
+        from licensing import services
+
+        with tempfile.TemporaryDirectory() as tmpdir, patch.dict(os.environ, {'SERVICING_KEY_DIR': tmpdir}):
+            system_id = str(uuid.uuid4())
+            keys = generate_encryption_keypair(force=True)
+            fingerprint = build_server_fingerprint(system_id=system_id)['sha256_fingerprint']
+            signature = sign_system_payload(system_id, fingerprint, keys['private_key'])
+            SystemIntegrity.objects.create(
+                system_id=system_id,
+                fingerprint=fingerprint,
+                signature=signature,
+                public_key=keys['public_key'].decode('utf-8'),
+                hardware_identity={},
+                is_active=True,
+            )
+
+            generated = SystemIntegritySecurityTests()._build_valid_license_payload(
+                system_id=system_id,
+                hwid_hash=fingerprint,
+            )
+            with (
+                override_settings(
+                    DEVELOPER_PUBLIC_KEY=generated['developer_public_key'],
+                    DEVELOPER_PRIVATE_KEY=generated['developer_private_key'],
+                ),
+                patch('django.db.models.query.QuerySet.update_or_create', side_effect=IntegrityError('concurrent activate')),
+            ):
+                with self.assertRaises(ValidationError) as exc_info:
+                    services.activate_license_from_payload(payload=generated['signed'])
+                assert 'تفعيل متزامن' in str(exc_info.exception)
+
+                user = get_user_model().objects.create_superuser(
+                    'actraceadmin',
+                    'actrace@example.com',
+                    'StrongPass123!',
+                )
+                client = Client()
+                client.force_login(user)
+                file_payload = SimpleUploadedFile(
+                    'concurrent.lic',
+                    json.dumps(generated['signed'], ensure_ascii=False).encode('utf-8'),
+                    content_type='application/json',
+                )
+                resp = client.post('/licensing/activate/', {'license_file': file_payload})
+                assert resp.status_code == 200
+                assert 'تفعيل متزامن' in resp.context.get('upload_error', '')
 
 
 class InitSystemCommandTests(TestCase):

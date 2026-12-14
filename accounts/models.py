@@ -8,7 +8,7 @@ from hospital_units.models import Department
 
 
 class Specialty(models.Model):
-    name = models.CharField(max_length=50, verbose_name="اسم التخصص")
+    name = models.CharField(max_length=50, db_index=True, verbose_name="اسم التخصص")
     description = models.CharField(max_length=50, null=True, verbose_name="وصف التخصص")
 
     def __str__(self):
@@ -20,7 +20,7 @@ class Specialty(models.Model):
 
 class JobTitle(models.Model):
     title_name = models.CharField(max_length=100, unique=True, verbose_name="المسمى الوظيفي")
-    created_at = models.DateTimeField(auto_now_add=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
 
     def __str__(self):
         return self.title_name
@@ -53,6 +53,10 @@ class ApprovalLevel(models.Model):
             models.UniqueConstraint(
                 fields=['workflow_type', 'order_number'],
                 name='unique_approval_level_order_per_workflow',
+            ),
+            models.UniqueConstraint(
+                fields=['workflow_type', 'job_title'],
+                name='unique_approval_level_job_title_per_workflow',
             ),
         ]
 
@@ -272,7 +276,7 @@ class Profile(models.Model):
     job_title = models.ForeignKey(JobTitle, on_delete=models.SET_NULL, null=True, related_name='job_titles_profiles', verbose_name="المسمى الوظيفي")
     specialty = models.ForeignKey(Specialty, on_delete=models.SET_NULL, null=True, blank=True, verbose_name="التخصص (للفنيين فقط)")
     managing_department = models.OneToOneField(Department, verbose_name="رئيس القسم", related_name='managed_by', on_delete=models.SET_NULL, null=True, blank=True)
-    phone_number = models.CharField(max_length=15, verbose_name="رقم الهاتف")
+    phone_number = models.CharField(max_length=15, db_index=True, verbose_name="رقم الهاتف")
     employee_id = models.CharField(max_length=20, unique=True, null=True, blank=True, verbose_name="الرقم الوظيفي")
 
     def clean(self):
@@ -332,7 +336,7 @@ class AuditLog(models.Model):
     user = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='audit_logs', verbose_name="المستخدم")
     action_type = models.CharField(max_length=40, choices=ACTION_CHOICES, db_index=True, verbose_name="نوع العملية")
     model_name = models.CharField(max_length=120, db_index=True, verbose_name="اسم النموذج")
-    object_id = models.CharField(max_length=120, blank=True, verbose_name="معرف الكائن")
+    object_id = models.CharField(max_length=120, blank=True, db_index=True, verbose_name="معرف الكائن")
     object_repr = models.CharField(max_length=255, blank=True, verbose_name="وصف الكائن")
     old_data = models.JSONField(null=True, blank=True, verbose_name="البيانات القديمة")
     new_data = models.JSONField(null=True, blank=True, verbose_name="البيانات الجديدة")
@@ -345,10 +349,10 @@ class AuditLog(models.Model):
         verbose_name_plural = "سجل العمليات"
         ordering = ['-created_at']
         indexes = [
-            models.Index(fields=['created_at']),
-            models.Index(fields=['user']),
-            models.Index(fields=['action_type']),
-            models.Index(fields=['model_name']),
+            models.Index(fields=['model_name', 'object_id']),
+            models.Index(fields=['action_type', '-created_at']),
+            models.Index(fields=['user', '-created_at']),
+            models.Index(fields=['model_name', '-created_at']),
         ]
         permissions = [
             ('can_view_audit_log', 'Can view audit log'),

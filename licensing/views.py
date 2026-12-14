@@ -5,6 +5,7 @@ from cryptography.exceptions import InvalidSignature
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from django.core.exceptions import ValidationError
 from django.http import HttpResponse
 from django.shortcuts import render
 
@@ -43,28 +44,6 @@ def license_request_view(request):
         return render(request, 'licensing/request.html', {'record': None, 'page_title': 'طلب ترخيص'})
 
     trial_exists = selectors.has_used_trial_request(hwid_hash=record.fingerprint)
-
-    if request.method == 'POST':
-        request_type = request.POST.get('request_type', LicenseRequest.LICENSE_MONTHLY)
-        organization_name = request.POST.get('organization_name', '').strip()
-
-        if request_type == LicenseRequest.LICENSE_TRIAL and trial_exists:
-            messages.error(request, 'تم استخدام التجربة المجانية لهذا الجهاز سابقًا، ولا يمكن طلبها مرة أخرى.')
-            return render(request, 'licensing/request.html', {'record': record, 'page_title': 'طلب ترخيص', 'trial_exists': True})
-
-        encrypted_bundle, file_name, _ = services.create_license_request_bundle(
-            record=record,
-            request_type=request_type,
-            organization_name=organization_name,
-        )
-        response = HttpResponse(
-            json.dumps(encrypted_bundle, ensure_ascii=False, indent=2),
-            content_type='application/octet-stream',
-        )
-        response['Content-Disposition'] = f'attachment; filename="{file_name}"'
-        messages.success(request, 'تم إنشاء ملف طلب الترخيص بنجاح، ويمكنك إرفاقه مع طلب الدعم.')
-        return response
-
     context = {
         'record': record,
         'trial_exists': trial_exists,
@@ -74,6 +53,41 @@ def license_request_view(request):
         'support_whatsapp': getattr(settings, 'DEVELOPER_SUPPORT_WHATSAPP', ''),
         'page_title': 'طلب ترخيص',
     }
+
+    if request.method == 'POST':
+        request_type = request.POST.get('request_type', LicenseRequest.LICENSE_MONTHLY)
+        organization_name = request.POST.get('organization_name', '').strip()
+
+        if request_type == LicenseRequest.LICENSE_TRIAL and trial_exists:
+            messages.error(request, 'تم استخدام التجربة المجانية لهذا الجهاز سابقًا، ولا يمكن طلبها مرة أخرى.')
+            return render(request, 'licensing/request.html', {**context, 'trial_exists': True})
+
+        try:
+            encrypted_bundle, file_name, _ = services.create_license_request_bundle(
+                record=record,
+                request_type=request_type,
+                organization_name=organization_name,
+            )
+        except ValidationError as exc:
+            error_message = exc.messages[0] if getattr(exc, 'messages', None) else str(exc)
+            messages.error(request, error_message)
+            return render(
+                request,
+                'licensing/request.html',
+                {
+                    **context,
+                    'trial_exists': selectors.has_used_trial_request(hwid_hash=record.fingerprint),
+                },
+            )
+
+        response = HttpResponse(
+            json.dumps(encrypted_bundle, ensure_ascii=False, indent=2),
+            content_type='application/octet-stream',
+        )
+        response['Content-Disposition'] = f'attachment; filename="{file_name}"'
+        messages.success(request, 'تم إنشاء ملف طلب الترخيص بنجاح، ويمكنك إرفاقه مع طلب الدعم.')
+        return response
+
     return render(request, 'licensing/request.html', context)
 
 
@@ -98,19 +112,30 @@ def license_activation_view(request):
                 'record': record,
                 'active_license': active_license,
             })
-        except (json.JSONDecodeError, ValueError, TypeError, InvalidSignature, SecurityLicenseException) as exc:
+        except (
+            json.JSONDecodeError,
+            ValueError,
+            TypeError,
+            InvalidSignature,
+            SecurityLicenseException,
+            ValidationError,
+        ) as exc:
             logger.warning(
                 'License activation rejected (%s) for user=%s: %s',
                 type(exc).__name__,
                 getattr(request.user, 'username', 'anonymous'),
                 exc,
             )
-            messages.error(request, 'ملف الترخيص غير صالح أو تم التلاعب بمحتواه أو تم تغيير الوقت النظام.')
+            if isinstance(exc, ValidationError) and getattr(exc, 'messages', None):
+                error_message = exc.messages[0]
+            else:
+                error_message = 'ملف الترخيص غير صالح أو تم التلاعب بمحتواه أو تم تغيير الوقت النظام.'
+            messages.error(request, error_message)
             return render(request, 'licensing/activate.html', {
                 'page_title': 'تفعيل الترخيص',
                 'received_payload': {'raw_content': content},
                 'record': selectors.get_active_system_integrity(),
-                'upload_error': 'ملف الترخيص غير صالح أو تم التلاعب بمحتواه أو تم تغيير الوقت النظام.',
+                'upload_error': error_message,
             })
 
     return render(request, 'licensing/activate.html', {

@@ -1,3 +1,6 @@
+from collections.abc import Callable
+from typing import Any
+
 from django.contrib.auth.models import AbstractBaseUser
 from django.core.exceptions import ValidationError
 from django.db import transaction
@@ -33,6 +36,32 @@ def _log_setup_change(
         description=f"تم {verb} {instance._meta.verbose_name}: {instance}",
         request=request,
     )
+
+
+def _lock_and_delete(
+    *,
+    instance: Building | Floor | Department,
+    not_found_message: str,
+    dependency_exists: Callable[[Any], bool],
+    dependency_error_message: str,
+    user: AbstractBaseUser,
+    request: HttpRequest | None = None,
+) -> None:
+    """Lock the target row inside an atomic block, guard dependencies, log audit, and delete."""
+    locked = type(instance).objects.select_for_update().filter(pk=instance.pk).first()
+    if locked is None:
+        raise ValidationError(not_found_message)
+    if dependency_exists(locked):
+        raise ValidationError(dependency_error_message)
+    old_data = serialize_instance(locked)
+    _log_setup_change(
+        user=user,
+        action_type=AuditLog.ACTION_DELETE,
+        instance=locked,
+        old_data=old_data,
+        request=request,
+    )
+    locked.delete()
 
 
 @transaction.atomic
@@ -91,17 +120,14 @@ def building_delete(
     request: HttpRequest | None = None,
 ) -> None:
     """Delete a Building if it has no linked floors, recording an audit log entry."""
-    if building.floors.exists():
-        raise ValidationError("لا يمكن حذف هذا المبنى لأنه مرتبط بأقسام في المستشفى.")
-    old_data = serialize_instance(building)
-    _log_setup_change(
-        user=user,
-        action_type=AuditLog.ACTION_DELETE,
+    _lock_and_delete(
         instance=building,
-        old_data=old_data,
+        not_found_message="المبنى المحدد غير موجود أو تم حذفه مسبقاً.",
+        dependency_exists=lambda locked: locked.floors.exists(),
+        dependency_error_message="لا يمكن حذف هذا المبنى لأنه مرتبط بأقسام في المستشفى.",
+        user=user,
         request=request,
     )
-    building.delete()
 
 
 @transaction.atomic
@@ -163,17 +189,14 @@ def floor_delete(
     request: HttpRequest | None = None,
 ) -> None:
     """Delete a Floor if it has no linked departments, recording an audit log entry."""
-    if floor.departments.exists():
-        raise ValidationError("لا يمكن حذف هذا الطابق لأنه مرتبط بأقسام في المستشفى.")
-    old_data = serialize_instance(floor)
-    _log_setup_change(
-        user=user,
-        action_type=AuditLog.ACTION_DELETE,
+    _lock_and_delete(
         instance=floor,
-        old_data=old_data,
+        not_found_message="الطابق المحدد غير موجود أو تم حذفه مسبقاً.",
+        dependency_exists=lambda locked: locked.departments.exists(),
+        dependency_error_message="لا يمكن حذف هذا الطابق لأنه مرتبط بأقسام في المستشفى.",
+        user=user,
         request=request,
     )
-    floor.delete()
 
 
 @transaction.atomic
@@ -247,14 +270,11 @@ def department_delete(
     request: HttpRequest | None = None,
 ) -> None:
     """Delete a Department if no profile manages it, recording an audit log entry."""
-    if Profile.objects.filter(managing_department=department).exists():
-        raise ValidationError("لا يمكن حذف هذا القسم لأنه مرتبط بملفات تعريف المستخدمين.")
-    old_data = serialize_instance(department)
-    _log_setup_change(
-        user=user,
-        action_type=AuditLog.ACTION_DELETE,
+    _lock_and_delete(
         instance=department,
-        old_data=old_data,
+        not_found_message="القسم المحدد غير موجود أو تم حذفه مسبقاً.",
+        dependency_exists=lambda locked: Profile.objects.filter(managing_department=locked).exists(),
+        dependency_error_message="لا يمكن حذف هذا القسم لأنه مرتبط بملفات تعريف المستخدمين.",
+        user=user,
         request=request,
     )
-    department.delete()

@@ -6,7 +6,8 @@ from django.contrib.auth import authenticate, login, logout, update_session_auth
 from django.contrib.auth.models import AbstractBaseUser, User
 from django.core.cache import cache
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.db import models, transaction
+from django.db import IntegrityError, models, transaction
+from django.db.models import Q
 from django.http import HttpRequest
 from django.utils import timezone
 
@@ -171,6 +172,72 @@ def _approval_level_removal_error(*, level: ApprovalLevel, config: dict[str, Any
     return None
 
 
+def _candidate_admin_user_ids() -> set[int]:
+    return set(
+        User.objects.filter(is_active=True)
+        .filter(
+            Q(profile__job_title__permissions__can_manage_system_setup=True)
+            | Q(
+                permission_overrides__permission_name='can_manage_system_setup',
+                permission_overrides__action=UserPermissionOverride.ACTION_GRANT,
+            )
+            | Q(user_permissions__codename='can_manage_system_setup')
+            | Q(groups__permissions__codename='can_manage_system_setup')
+            | Q(is_superuser=True)
+        )
+        .values_list('pk', flat=True)
+        .distinct()
+    )
+
+
+def _lock_candidate_admin_users(*, include_user_id: int | None = None) -> dict[int, User]:
+    """Lock active system admin candidate User rows in pk order without outer joins."""
+    user_ids = _candidate_admin_user_ids()
+    if include_user_id is not None:
+        user_ids.add(include_user_id)
+    if not user_ids:
+        return {}
+    return {
+        user.pk: user
+        for user in User.objects.select_for_update().filter(pk__in=user_ids).order_by('pk')
+    }
+
+
+def _lock_user_for_mutation(*, employee: User) -> User:
+    locked_users = _lock_candidate_admin_users(include_user_id=employee.pk)
+    return locked_users.get(employee.pk) or User.objects.select_for_update().get(pk=employee.pk)
+
+
+def _save_user_record(user: User) -> None:
+    user.full_clean()
+    try:
+        with transaction.atomic():
+            user.save()
+    except IntegrityError as exc:
+        raise ValidationError({'username': "اسم المستخدم مسجل مسبقاً."}) from exc
+
+
+def _save_profile_record(profile: Profile) -> None:
+    profile.full_clean()
+    try:
+        with transaction.atomic():
+            profile.save()
+    except IntegrityError as exc:
+        if (
+            profile.employee_id
+            and Profile.objects.filter(employee_id=profile.employee_id).exclude(pk=profile.pk).exists()
+        ):
+            raise ValidationError({'employee_id': "الرقم الوظيفي مسجل مسبقاً."}) from exc
+        if (
+            profile.managing_department_id
+            and Profile.objects.filter(managing_department_id=profile.managing_department_id)
+            .exclude(pk=profile.pk)
+            .exists()
+        ):
+            raise ValidationError({'managing_department': "هذا القسم لديه بالفعل رئيس قسم معين."}) from exc
+        raise ValidationError("حدث تعارض في بيانات الموظف. يرجى المحاولة مرة أخرى.") from exc
+
+
 def _will_user_manage_system_setup_after_profile_change(
     *,
     employee: User,
@@ -249,8 +316,7 @@ def employee_create(
         is_active=is_active,
     )
     user.set_password(password)
-    user.full_clean()
-    user.save()
+    _save_user_record(user)
 
     profile = Profile(
         user=user,
@@ -260,8 +326,7 @@ def employee_create(
         phone_number=phone_number,
         employee_id=employee_id,
     )
-    profile.full_clean()
-    profile.save()
+    _save_profile_record(profile)
 
     record_audit_log(
         user=actor,
@@ -293,7 +358,8 @@ def employee_update(
     request: HttpRequest | None = None,
 ) -> User:
     """Update an employee's User and Profile with system admin guard and audit log."""
-    profile = getattr(employee, 'profile', None)
+    employee = _lock_user_for_mutation(employee=employee)
+    profile = Profile.objects.select_for_update().filter(user=employee).first()
     old_payload = _serialize_employee_payload(user=employee, profile=profile)
 
     old_can_manage = user_can_manage_system_setup(employee)
@@ -313,8 +379,7 @@ def employee_update(
         employee.is_active = is_active
     if password:
         employee.set_password(password)
-    employee.full_clean()
-    employee.save()
+    _save_user_record(employee)
 
     if profile is None:
         profile = Profile(user=employee)
@@ -324,8 +389,7 @@ def employee_update(
     profile.managing_department = managing_department
     profile.phone_number = phone_number
     profile.employee_id = employee_id
-    profile.full_clean()
-    profile.save()
+    _save_profile_record(profile)
 
     record_audit_log(
         user=actor,
@@ -347,6 +411,7 @@ def employee_delete(
     request: HttpRequest | None = None,
 ) -> None:
     """Delete an employee after verifying at least one system admin remains."""
+    employee = _lock_user_for_mutation(employee=employee)
     old_data = serialize_instance(employee, fields=_USER_AUDIT_FIELDS)
     if user_can_manage_system_setup(employee):
         ensure_at_least_one_system_admin_exists(exclude_user=employee)
@@ -373,6 +438,7 @@ def employee_toggle_active(
     """Toggle an employee's active flag with self/admin guards and audit log."""
     if actor is not None and employee == actor:
         raise ValidationError("لا يمكنك تغيير حالة حسابك من هذه الصفحة.")
+    employee = _lock_user_for_mutation(employee=employee)
     if employee.is_active and user_can_manage_system_setup(employee):
         ensure_at_least_one_system_admin_exists(exclude_user=employee)
 
@@ -435,6 +501,8 @@ def user_permission_overrides_update(
     """Sync per-user grant/deny permission overrides with admin retention guard and audit log."""
     if actor is not None and employee == actor:
         raise ValidationError("لا يمكنك تعديل صلاحيات حسابك من هذه الصفحة.")
+    employee = _lock_user_for_mutation(employee=employee)
+    list(UserPermissionOverride.objects.select_for_update().filter(user=employee).order_by('pk'))
 
     grant_list = list(dict.fromkeys(grant_permissions))
     deny_list = list(dict.fromkeys(deny_permissions))
@@ -477,7 +545,11 @@ def user_permission_overrides_update(
             override.full_clean()
             to_create.append(override)
 
-    created = UserPermissionOverride.objects.bulk_create(to_create)
+    try:
+        with transaction.atomic():
+            created = UserPermissionOverride.objects.bulk_create(to_create)
+    except IntegrityError as exc:
+        raise ValidationError("حدث تعارض أثناء تحديث الصلاحيات الخاصة. يرجى المحاولة مرة أخرى.") from exc
     new_data = list(
         UserPermissionOverride.objects.filter(user=employee).values('permission_name', 'action')
     )
@@ -503,7 +575,11 @@ def job_title_create(
     """Create a JobTitle after validation and record an audit log entry."""
     job_title = JobTitle(title_name=title_name)
     job_title.full_clean()
-    job_title.save()
+    try:
+        with transaction.atomic():
+            job_title.save()
+    except IntegrityError as exc:
+        raise ValidationError({'title_name': "يوجد مسمى وظيفي آخر بنفس الاسم."}) from exc
 
     record_audit_log(
         user=actor,
@@ -524,11 +600,14 @@ def job_title_delete(
     request: HttpRequest | None = None,
 ) -> None:
     """Delete a JobTitle after profile, approval level, and admin guards with audit log."""
+    job_title = JobTitle.objects.select_for_update().get(pk=job_title.pk)
+    permissions = JobTitlePermission.objects.select_for_update().filter(job_title=job_title).first()
     if job_title.job_titles_profiles.exists():
         raise ValidationError("لا يمكن حذف المسمى الوظيفي لأنه مرتبط بملفات تعريف المستخدمين.")
     if job_title.approval_levels.exists():
         raise ValidationError("لا يمكن حذف المسمى الوظيفي لأنه مستخدم في مراحل التعميد.")
-    if hasattr(job_title, 'permissions') and job_title.permissions.can_manage_system_setup:
+    if permissions is not None and permissions.can_manage_system_setup:
+        _lock_candidate_admin_users()
         ensure_at_least_one_system_admin_exists(exclude_job_title=job_title)
 
     old_data = serialize_instance(job_title)
@@ -554,13 +633,21 @@ def job_title_permissions_update(
     request: HttpRequest | None = None,
 ) -> JobTitlePermission:
     """Update JobTitle name, JobTitlePermission flags, and approval delegations with admin guard."""
+    job_title = JobTitle.objects.select_for_update().get(pk=job_title.pk)
     normalized_name = (title_name or '').strip()
     if not normalized_name:
         raise ValidationError({'job_title_name': "اسم المسمى الوظيفي مطلوب."})
     if JobTitle.objects.filter(title_name__iexact=normalized_name).exclude(pk=job_title.pk).exists():
         raise ValidationError({'job_title_name': "يوجد مسمى وظيفي آخر بنفس الاسم."})
 
-    permissions, _ = JobTitlePermission.objects.get_or_create(job_title=job_title)
+    permissions = JobTitlePermission.objects.select_for_update().filter(job_title=job_title).first()
+    if permissions is None:
+        try:
+            with transaction.atomic():
+                permissions, _ = JobTitlePermission.objects.get_or_create(job_title=job_title)
+        except IntegrityError:
+            permissions = JobTitlePermission.objects.get(job_title=job_title)
+        permissions = JobTitlePermission.objects.select_for_update().get(pk=permissions.pk)
     old_data = serialize_instance(permissions)
     old_job_title_name = job_title.title_name
     old_can_manage_system_setup = permissions.can_manage_system_setup
@@ -568,7 +655,11 @@ def job_title_permissions_update(
     if job_title.title_name != normalized_name:
         job_title.title_name = normalized_name
         job_title.full_clean()
-        job_title.save(update_fields=['title_name'])
+        try:
+            with transaction.atomic():
+                job_title.save(update_fields=['title_name'])
+        except IntegrityError as exc:
+            raise ValidationError({'job_title_name': "يوجد مسمى وظيفي آخر بنفس الاسم."}) from exc
 
     editable_field_names = {
         field.name
@@ -653,10 +744,15 @@ def job_title_permissions_update(
             setattr(permissions, config['legacy_max_field'], None)
 
     if old_can_manage_system_setup and not permissions.can_manage_system_setup:
+        _lock_candidate_admin_users()
         ensure_at_least_one_system_admin_exists(exclude_job_title=job_title)
 
     permissions.full_clean()
-    permissions.save()
+    try:
+        with transaction.atomic():
+            permissions.save()
+    except IntegrityError as exc:
+        raise ValidationError("حدث تعارض أثناء حفظ صلاحيات المسمى الوظيفي. يرجى المحاولة مرة أخرى.") from exc
 
     for config in APPROVAL_FORM_WORKFLOWS:
         workflow_type = config['workflow_type']
@@ -679,7 +775,11 @@ def job_title_permissions_update(
                 delegation = ApprovalDelegation(source_job_title=job_title, approval_level_id=level_id)
                 delegation.full_clean()
                 delegations_to_create.append(delegation)
-            ApprovalDelegation.objects.bulk_create(delegations_to_create)
+            try:
+                with transaction.atomic():
+                    ApprovalDelegation.objects.bulk_create(delegations_to_create)
+            except IntegrityError as exc:
+                raise ValidationError("حدث تعارض أثناء حفظ تفويضات التعميد. يرجى المحاولة مرة أخرى.") from exc
 
     new_data = serialize_instance(permissions)
     audit_old_data = old_data
@@ -773,9 +873,14 @@ def specialty_delete(
     specialty.delete()
 
 
-def ensure_sequential_approval_levels(*, workflow_type: str) -> None:
+def ensure_sequential_approval_levels(
+    *,
+    workflow_type: str,
+    levels: Sequence[ApprovalLevel] | None = None,
+) -> None:
     """Verify that ApprovalLevel order_number values start at 1 and are sequential."""
-    levels = list(ApprovalLevel.objects.filter(workflow_type=workflow_type).order_by('order_number'))
+    if levels is None:
+        levels = list(ApprovalLevel.objects.filter(workflow_type=workflow_type).order_by('order_number'))
     expected = list(range(1, len(levels) + 1))
     actual = [level.order_number for level in levels]
     if actual != expected:
@@ -786,12 +891,22 @@ def ensure_sequential_approval_levels(*, workflow_type: str) -> None:
 def sync_legacy_approval_fields(*, workflow_type: str) -> None:
     """Synchronize legacy JobTitlePermission approval flags and orders with ApprovalLevel rows."""
     config = _get_approval_workflow_config(workflow_type=workflow_type)
-    levels = ApprovalLevel.objects.filter(workflow_type=workflow_type).select_related('job_title')
+    levels = list(
+        ApprovalLevel.objects.select_for_update()
+        .filter(workflow_type=workflow_type)
+        .order_by('order_number')
+    )
     assigned_orders = {
         level.job_title_id: level.order_number
         for level in levels
     }
 
+    list(
+        JobTitlePermission.objects.select_for_update()
+        .filter(**{f"{config['order_field']}__isnull": False})
+        .exclude(job_title_id__in=assigned_orders.keys())
+        .order_by('pk')
+    )
     JobTitlePermission.objects.filter(
         **{f"{config['order_field']}__isnull": False}
     ).exclude(
@@ -816,12 +931,12 @@ def save_approval_hierarchy_assignments(
     """Validate and update job title assignments across all configured approval levels."""
     for config in APPROVAL_HIERARCHY_WORKFLOWS:
         workflow_type = config['workflow_type']
-        ensure_sequential_approval_levels(workflow_type=workflow_type)
         levels = list(
             ApprovalLevel.objects.select_for_update()
             .filter(workflow_type=workflow_type)
             .order_by('order_number')
         )
+        ensure_sequential_approval_levels(workflow_type=workflow_type, levels=levels)
         selected_job_title_ids: list[int] = []
         for level in levels:
             if level.pk in assignments:
@@ -834,7 +949,7 @@ def save_approval_hierarchy_assignments(
                 raise ValidationError(
                     f"يجب تحديد المسمى الوظيفي للمستوى {level.order_number} في {config['title']}."
                 )
-            if not str(job_title_id).isdigit() or not JobTitle.objects.filter(pk=int(job_title_id)).exists():
+            if not str(job_title_id).isdigit():
                 raise ValidationError("المسمى الوظيفي المحدد غير موجود.")
             selected_job_title_ids.append(int(job_title_id))
 
@@ -843,11 +958,44 @@ def save_approval_hierarchy_assignments(
                 f"لا يمكن تكرار نفس المسمى الوظيفي في أكثر من مستوى داخل {config['title']}."
             )
 
-        for level, job_title_id in zip(levels, selected_job_title_ids):
-            if level.job_title_id != job_title_id:
-                level.job_title_id = job_title_id
-                level.full_clean()
-                level.save(update_fields=['job_title', 'updated_at'])
+        existing_job_title_ids = set(
+            JobTitle.objects.select_for_update()
+            .filter(pk__in=selected_job_title_ids)
+            .order_by('pk')
+            .values_list('pk', flat=True)
+        )
+        if len(existing_job_title_ids) != len(set(selected_job_title_ids)):
+            raise ValidationError("المسمى الوظيفي المحدد غير موجود.")
+
+        changed_levels = [
+            (level, job_title_id)
+            for level, job_title_id in zip(levels, selected_job_title_ids)
+            if level.job_title_id != job_title_id
+        ]
+        if changed_levels:
+            try:
+                with transaction.atomic():
+                    if len(changed_levels) > 1:
+                        for level, _ in changed_levels:
+                            ApprovalLevel.objects.filter(pk=level.pk).update(
+                                workflow_type=f'__swap_{level.pk}'
+                            )
+                    now = timezone.now()
+                    for level, job_title_id in changed_levels:
+                        ApprovalLevel.objects.filter(pk=level.pk).update(
+                            workflow_type=workflow_type,
+                            job_title_id=job_title_id,
+                            updated_at=now,
+                        )
+                        level.workflow_type = workflow_type
+                        level.job_title_id = job_title_id
+                        level.updated_at = now
+                    for level, _ in changed_levels:
+                        level.full_clean()
+            except IntegrityError as exc:
+                raise ValidationError(
+                    f"لا يمكن تكرار نفس المسمى الوظيفي في أكثر من مستوى داخل {config['title']}."
+                ) from exc
         sync_legacy_approval_fields(workflow_type=workflow_type)
 
 
@@ -860,20 +1008,20 @@ def add_approval_level(*, workflow_type: str, job_title_id: int | str | None) ->
     if not str(job_title_id).isdigit():
         raise ValidationError("المسمى الوظيفي المحدد غير موجود.")
 
-    job_title = JobTitle.objects.filter(pk=int(job_title_id)).first()
+    job_title = JobTitle.objects.select_for_update().filter(pk=int(job_title_id)).first()
     if job_title is None:
         raise ValidationError("المسمى الوظيفي المحدد غير موجود.")
 
-    ensure_sequential_approval_levels(workflow_type=workflow_type)
-    if ApprovalLevel.objects.filter(workflow_type=workflow_type, job_title=job_title).exists():
-        raise ValidationError(f"المسمى الوظيفي {job_title.title_name} مستخدم مسبقاً في {config['title']}.")
-
-    last_level = (
+    existing_levels = list(
         ApprovalLevel.objects.select_for_update()
         .filter(workflow_type=workflow_type)
-        .order_by('-order_number')
-        .first()
+        .order_by('order_number')
     )
+    ensure_sequential_approval_levels(workflow_type=workflow_type, levels=existing_levels)
+    if any(level.job_title_id == job_title.pk for level in existing_levels):
+        raise ValidationError(f"المسمى الوظيفي {job_title.title_name} مستخدم مسبقاً في {config['title']}.")
+
+    last_level = existing_levels[-1] if existing_levels else None
     new_order = last_level.order_number + 1 if last_level else 1
     level = ApprovalLevel(
         workflow_type=workflow_type,
@@ -881,7 +1029,17 @@ def add_approval_level(*, workflow_type: str, job_title_id: int | str | None) ->
         job_title=job_title,
     )
     level.full_clean()
-    level.save()
+    try:
+        with transaction.atomic():
+            level.save()
+    except IntegrityError as exc:
+        if ApprovalLevel.objects.filter(workflow_type=workflow_type, job_title=job_title).exists():
+            raise ValidationError(
+                f"المسمى الوظيفي {job_title.title_name} مستخدم مسبقاً في {config['title']}."
+            ) from exc
+        raise ValidationError(
+            f"حدث تعارض أثناء إضافة مستوى التعميد في {config['title']}. يرجى المحاولة مرة أخرى."
+        ) from exc
     sync_legacy_approval_fields(workflow_type=workflow_type)
     return new_order
 
@@ -890,12 +1048,12 @@ def add_approval_level(*, workflow_type: str, job_title_id: int | str | None) ->
 def remove_last_approval_level(*, workflow_type: str) -> int:
     """Remove the last ApprovalLevel in a workflow if safe and sync legacy fields."""
     config = _get_approval_workflow_config(workflow_type=workflow_type)
-    last_level = (
+    levels = list(
         ApprovalLevel.objects.select_for_update()
         .filter(workflow_type=workflow_type)
         .order_by('-order_number')
-        .first()
     )
+    last_level = levels[0] if levels else None
     if last_level is None:
         raise ValidationError("لا توجد مستويات تعميد يمكن حذفها.")
 

@@ -1,4 +1,5 @@
 from datetime import timedelta
+from unittest.mock import patch
 
 from django.contrib.auth.models import User
 from django.contrib.messages import get_messages
@@ -6,6 +7,7 @@ from django.contrib.messages.middleware import MessageMiddleware
 from django.contrib.sessions.middleware import SessionMiddleware
 from django.core.cache import cache
 from django.core.exceptions import PermissionDenied, ValidationError
+from django.db import IntegrityError, transaction
 from django.test import RequestFactory, TestCase
 from django.urls import reverse
 from django.utils import timezone
@@ -1245,6 +1247,196 @@ class MaintenanceServicesTests(MaintenanceTestMixin, TestCase):
         Notification.objects.create(recipient=self.engineer, title='Extra', message='Unread')
         updated_count = services.mark_all_notifications_as_read(user=self.engineer)
         self.assertGreaterEqual(updated_count, 1)
+
+    def test_duplicate_complete_report_submit_raises_validation_error_and_prevents_duplicates(self):
+        req = services.maintenance_request_create(
+            actor=self.dept_manager,
+            description='Chiller compressor check',
+            required_specialty=self.specialty,
+        )
+        services.maintenance_request_approve(
+            maintenance_request=req,
+            actor=self.supervisor,
+            engineer=self.engineer.profile,
+        )
+        services.maintenance_request_execute_assignment(
+            maintenance_request=req,
+            actor=self.engineer,
+            action='accept_assignment',
+        )
+        stale_req = MaintenanceRequest.objects.get(pk=req.pk)
+
+        report = services.complete_report_submit(
+            maintenance_request=req,
+            actor=self.engineer,
+            complete_report_text='Completed initial repair',
+        )
+        self.assertEqual(CompleteReport.objects.filter(maintenance_request=req).count(), 1)
+
+        with self.assertRaises(ValidationError):
+            services.complete_report_submit(
+                maintenance_request=stale_req,
+                actor=self.engineer,
+                complete_report_text='Duplicate submission',
+            )
+        self.assertEqual(CompleteReport.objects.filter(maintenance_request=req).count(), 1)
+
+        self.assertIn(
+            'unique_complete_report_per_maintenance_request',
+            [c.name for c in CompleteReport._meta.constraints],
+        )
+        self.assertEqual(CompleteReport.objects.filter(maintenance_request=req).count(), 1)
+
+        req2 = services.maintenance_request_create(
+            actor=self.dept_manager,
+            description='Pump seal replacement',
+            required_specialty=self.specialty,
+        )
+        services.maintenance_request_approve(
+            maintenance_request=req2,
+            actor=self.supervisor,
+            engineer=self.engineer.profile,
+        )
+        services.maintenance_request_execute_assignment(
+            maintenance_request=req2,
+            actor=self.engineer,
+            action='accept_assignment',
+        )
+        with transaction.atomic():
+            with patch.object(CompleteReport, 'save', side_effect=IntegrityError('duplicate')):
+                with self.assertRaises(ValidationError):
+                    services.complete_report_submit(
+                        maintenance_request=req2,
+                        actor=self.engineer,
+                        complete_report_text='Simulated race',
+                    )
+            # Outer transaction remains usable after savepoint rollback
+            self.assertEqual(MaintenanceRequest.objects.get(pk=req2.pk).status, 'accept_assignment_start_progress')
+        self.assertEqual(report.maintenance_request_id, req.pk)
+
+    def test_duplicate_spare_part_and_complete_report_approvals_raise_validation_error(self):
+        req = services.maintenance_request_create(
+            actor=self.dept_manager,
+            description='Valve replacement',
+            required_specialty=self.specialty,
+        )
+        services.maintenance_request_approve(
+            maintenance_request=req,
+            actor=self.supervisor,
+            engineer=self.engineer.profile,
+        )
+        services.maintenance_request_execute_assignment(
+            maintenance_request=req,
+            actor=self.engineer,
+            action='accept_assignment',
+        )
+        spare_req = services.spare_part_request_create(
+            maintenance_request=req,
+            actor=self.engineer,
+            order_kind='purchase_requisition',
+            description='Need control valve',
+            parts=[{'part_name': 'Control Valve', 'quantity': 1}],
+        )
+
+        # Pre-existing approval at level 1 while acceptance is still 0 triggers ValidationError cleanly
+        SparePartApproval.objects.create(
+            request=spare_req,
+            approver=self.supervisor,
+            approval_level=self.purchase_level_1,
+            decision='accepted',
+        )
+        with self.assertRaises(ValidationError):
+            services.approve_spare_part_request(
+                spare_part_request=spare_req,
+                actor=self.supervisor,
+            )
+        with self.assertRaises(ValidationError):
+            services.reject_spare_part_request(
+                spare_part_request=spare_req,
+                actor=self.supervisor,
+                cause='Duplicate reject',
+            )
+        self.assertEqual(SparePartApproval.objects.filter(request=spare_req).count(), 1)
+
+        # IntegrityError during approval save is converted via nested savepoint without aborting outer tx
+        SparePartApproval.objects.filter(request=spare_req).delete()
+        with transaction.atomic():
+            with patch.object(SparePartApproval, 'save', side_effect=IntegrityError('duplicate level')):
+                with self.assertRaises(ValidationError):
+                    services.approve_spare_part_request(
+                        spare_part_request=spare_req,
+                        actor=self.supervisor,
+                    )
+            self.assertEqual(SparePartRequest.objects.get(pk=spare_req.pk).acceptance, 0)
+
+        # Complete spare part flow so engineer can submit complete report
+        services.approve_spare_part_request(spare_part_request=spare_req, actor=self.supervisor)
+        services.approve_spare_part_request(spare_part_request=spare_req, actor=self.procurement)
+        services.approve_spare_part_request(
+            spare_part_request=spare_req,
+            actor=self.procurement,
+            action='mark_available',
+        )
+        services.approve_spare_part_request(
+            spare_part_request=spare_req,
+            actor=self.store_keeper,
+            action='issue',
+        )
+        services.approve_spare_part_request(
+            spare_part_request=spare_req,
+            actor=self.engineer,
+            action='confirm_issuance',
+        )
+
+        report = services.complete_report_submit(
+            maintenance_request=req,
+            actor=self.engineer,
+            complete_report_text='Replaced control valve',
+        )
+        CompleteReportApproval.objects.create(
+            report=report,
+            approver=self.supervisor,
+            approval_level=self.report_level_1,
+            decision='accepted',
+        )
+        with self.assertRaises(ValidationError):
+            services.complete_report_approve(actor=self.supervisor, report=report)
+        with self.assertRaises(ValidationError):
+            services.complete_report_reject(
+                actor=self.supervisor,
+                cause='Duplicate reject',
+                report=report,
+            )
+        self.assertEqual(CompleteReportApproval.objects.filter(report=report).count(), 1)
+
+        CompleteReportApproval.objects.filter(report=report).delete()
+        with transaction.atomic():
+            with patch.object(CompleteReportApproval, 'save', side_effect=IntegrityError('duplicate level')):
+                with self.assertRaises(ValidationError):
+                    services.complete_report_approve(actor=self.supervisor, report=report)
+            self.assertEqual(CompleteReport.objects.get(pk=report.pk).acceptance, 0)
+
+    def test_stale_maintenance_instance_respects_locked_db_state(self):
+        req = services.maintenance_request_create(
+            actor=self.dept_manager,
+            description='Exhaust fan noise',
+            required_specialty=self.specialty,
+        )
+        stale_req = MaintenanceRequest.objects.get(pk=req.pk)
+
+        services.maintenance_request_approve(
+            maintenance_request=req,
+            actor=self.supervisor,
+            engineer=self.engineer.profile,
+        )
+        with self.assertRaises(PermissionDenied):
+            services.maintenance_request_reject(
+                maintenance_request=stale_req,
+                actor=self.supervisor,
+                cause='Late rejection on stale object',
+            )
+        req.refresh_from_db()
+        self.assertEqual(req.status, 'assigned')
 
 
 class MaintenanceViewsTests(MaintenanceTestMixin, TestCase):
