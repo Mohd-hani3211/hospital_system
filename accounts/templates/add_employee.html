@@ -16,26 +16,32 @@
         {% csrf_token %}
 
         {% if user_form.non_field_errors %}
-          <div class="alert alert-danger">{{ user_form.non_field_errors.0 }}</div>
+          <div class="alert alert-danger" role="alert">{{ user_form.non_field_errors }}</div>
         {% endif %}
         {% if profile_form.non_field_errors %}
-          <div class="alert alert-danger">{{ profile_form.non_field_errors.0 }}</div>
+          <div class="alert alert-danger" role="alert">{{ profile_form.non_field_errors }}</div>
         {% endif %}
 
         <div class="d-flex align-items-center mb-3">
-          <i class="material-icons text-primary ml-2">account_circle</i>
+          <i class="material-icons text-primary ml-2" aria-hidden="true">account_circle</i>
           <h5 class="font-weight-bold mb-0">بيانات الحساب</h5>
         </div>
         <div class="row">
           {% for field in user_form %}
-            <div class="col-md-6 mb-3">
+            <div class="col-12 col-md-6 mb-3">
               {% if field.field.widget.input_type == "checkbox" %}
                 <div class="form-check mt-4">
                   {{ field }}
-                  <label class="form-check-label font-weight-bold mr-4" for="{{ field.id_for_label }}">{{ field.label }}</label>
+                  <label class="form-check-label font-weight-bold mr-4" for="{{ field.id_for_label }}">
+                    {{ field.label }}
+                    {% if field.field.required %}<span class="text-danger" aria-hidden="true">*</span>{% endif %}
+                  </label>
                 </div>
               {% else %}
-                <label class="text-dark font-weight-bold" for="{{ field.id_for_label }}">{{ field.label }}</label>
+                <label class="text-dark font-weight-bold" for="{{ field.id_for_label }}">
+                  {{ field.label }}
+                  {% if field.field.required %}<span class="text-danger" aria-hidden="true">*</span>{% endif %}
+                </label>
                 {{ field }}
               {% endif %}
               {% if field.help_text %}
@@ -51,16 +57,21 @@
         <hr>
 
         <div class="d-flex align-items-center mb-3">
-          <i class="material-icons text-info ml-2">work</i>
+          <i class="material-icons text-info ml-2" aria-hidden="true">work</i>
           <h5 class="font-weight-bold mb-0">بيانات العمل</h5>
         </div>
         <div class="row">
           {% for field in profile_form %}
-            <div class="col-md-6 mb-3" id="row_{{ field.id_for_label }}">
-              <label class="text-dark font-weight-bold" for="{{ field.id_for_label }}">{{ field.label }}</label>
+            <div class="col-12 col-md-6 mb-3" id="row_{{ field.id_for_label }}">
+              <label class="text-dark font-weight-bold" for="{{ field.id_for_label }}">
+                {{ field.label }}
+                {% if field.field.required %}<span class="text-danger" aria-hidden="true">*</span>{% endif %}
+              </label>
               {{ field }}
               {% if field.name == "phone_number" %}
-                <small class="form-text text-muted">يجب أن يبدأ بالرقم 7 ويتكون من 9 أرقام، مثال: 777123456</small>
+                <small class="form-text text-muted">يجب أن يبدأ بالرقم 7 ويتكون من 9 أرقام، مثال: <span dir="ltr" class="d-inline-block">777123456</span></small>
+              {% elif field.help_text %}
+                <small class="form-text text-muted">{{ field.help_text }}</small>
               {% endif %}
               {% if field.errors %}
                 <small class="text-danger d-block mt-1">{{ field.errors.0 }}</small>
@@ -69,14 +80,14 @@
           {% endfor %}
         </div>
 
-        <div class="d-flex justify-content-between align-items-center mt-4">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mt-4">
           {% if cancel_url %}
             <a href="{{ cancel_url }}" class="btn btn-secondary">رجوع</a>
           {% else %}
             <a href="{% url 'employees' %}" class="btn btn-secondary">رجوع</a>
           {% endif %}
           <button type="submit" class="btn btn-primary">
-            <i class="material-icons">save</i>
+            <i class="material-icons align-middle ml-1" aria-hidden="true">save</i>
             {{ submit_label|default:"حفظ الموظف" }}
           </button>
         </div>

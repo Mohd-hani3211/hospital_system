@@ -6,7 +6,7 @@
     <div class="row">
       <div class="col-12">
         <div class="card">
-          <div class="card-header card-header-primary d-flex justify-content-between align-items-center">
+          <div class="card-header card-header-primary d-flex flex-wrap justify-content-between align-items-center gap-2">
             <div>
               <h4 class="card-title mb-0">النسخ الاحتياطي</h4>
               <p class="card-category mb-0">إنشاء وتحميل واستعادة وحذف نسخ قاعدة البيانات الاحتياطية المشفرة</p>
@@ -14,7 +14,7 @@
             <form method="post" action="{% url 'create_backup' %}">
               {% csrf_token %}
               <button type="submit" class="btn btn-white">
-                <i class="material-icons align-middle">backup</i>
+                <i class="material-icons align-middle" aria-hidden="true">backup</i>
                 إنشاء نسخة احتياطية جديدة
               </button>
             </form>
@@ -38,38 +38,40 @@
                   {% for backup in backups %}
                     <tr>
                       <td>
-                        <i class="material-icons align-middle text-muted">description</i>
-                        {{ backup.filename }}
+                        <i class="material-icons align-middle text-muted" aria-hidden="true">description</i>
+                        <span dir="ltr" class="d-inline-block" style="overflow-wrap: anywhere; word-break: break-word;">{{ backup.filename }}</span>
                         {% if backup.is_encrypted %}
                           <span class="badge badge-success mr-1">
-                            <i class="material-icons align-middle" style="font-size: 14px;">lock</i>
+                            <i class="material-icons align-middle" style="font-size: 14px;" aria-hidden="true">lock</i>
                             مشفرة
                           </span>
                         {% endif %}
                       </td>
-                      <td>{{ backup.created_at|date:"Y-m-d H:i" }}</td>
-                      <td>{{ backup.size_display }}</td>
+                      <td><span dir="ltr" class="d-inline-block">{{ backup.created_at|date:"Y-m-d H:i" }}</span></td>
+                      <td><span dir="ltr" class="d-inline-block">{{ backup.size_display }}</span></td>
                       <td class="text-center">
-                        <a href="{% url 'download_backup' backup.filename %}" class="btn btn-sm btn-info">
-                          <i class="material-icons">file_download</i>
-                          تحميل
-                        </a>
-                        {% if can_restore_backups and backup.is_encrypted %}
-                          <form method="post" action="{% url 'restore_backup' backup.filename %}" class="d-inline">
+                        <div class="d-inline-flex flex-wrap justify-content-center gap-2">
+                          <a href="{% url 'download_backup' backup.filename %}" class="btn btn-sm btn-info">
+                            <i class="material-icons" aria-hidden="true">file_download</i>
+                            تحميل
+                          </a>
+                          {% if can_restore_backups and backup.is_encrypted %}
+                            <form method="post" action="{% url 'restore_backup' backup.filename %}" class="d-inline">
+                              {% csrf_token %}
+                              <button type="submit" class="btn btn-sm btn-warning" onclick="return confirmRestoreBackup(this, '{{ backup.filename|escapejs }}');">
+                                <i class="material-icons" aria-hidden="true">restore</i>
+                                استعادة
+                              </button>
+                            </form>
+                          {% endif %}
+                          <form method="post" action="{% url 'delete_backup' backup.filename %}" class="d-inline">
                             {% csrf_token %}
-                            <button type="submit" class="btn btn-sm btn-warning" onclick="return confirmRestoreBackup(this, '{{ backup.filename|escapejs }}');">
-                              <i class="material-icons">restore</i>
-                              استعادة
+                            <button type="button" class="btn btn-sm btn-danger" onclick="return confirmDelete(this, 'هل أنت متأكد من حذف النسخة الاحتياطية ({{ backup.filename|escapejs }})؟');">
+                              <i class="material-icons" aria-hidden="true">delete</i>
+                              حذف
                             </button>
                           </form>
-                        {% endif %}
-                        <form method="post" action="{% url 'delete_backup' backup.filename %}" class="d-inline">
-                          {% csrf_token %}
-                          <button type="submit" class="btn btn-sm btn-danger" onclick="return confirm('هل أنت متأكد من حذف هذه النسخة الاحتياطية؟');">
-                            <i class="material-icons">delete</i>
-                            حذف
-                          </button>
-                        </form>
+                        </div>
                       </td>
                     </tr>
                   {% empty %}

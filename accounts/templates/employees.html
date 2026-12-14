@@ -8,30 +8,28 @@
 {% block content %}
 
 <div class="card mb-3" dir="rtl">
-    <div class="card-header card-header-text card-header-primary py-2">
-        
-        <p class="font-weight-bold text-dark text-right d-inline float-right" >
-            <i class="material-icons">filter_list</i>
-            الفلاتر المتقدمه 
-        </p>
-            <button class="btn btn-info text-dark font-weight-bold  {% if not has_active_filters %}collapsed{% endif %}" type="button" data-toggle="collapse" data-target="#employeesAdvancedFilters" aria-expanded="{% if has_active_filters %}true{% else %}false{% endif %}" aria-controls="employeesAdvancedFilters">
-
-                <i class="material-icons align-middle">filter_list</i>
-                <span class="align-middle">الفلاتر والترتيب</span>
-            </button>
+    <div class="card-header card-header-text card-header-primary py-2 d-flex flex-wrap align-items-center justify-content-between gap-2">
+        <div class="d-flex align-items-center font-weight-bold text-dark">
+            <i class="material-icons ml-1" aria-hidden="true">filter_list</i>
+            <span>الفلاتر المتقدمة</span>
+        </div>
+        <button class="btn btn-info text-dark font-weight-bold {% if not has_active_filters %}collapsed{% endif %}" type="button" data-toggle="collapse" data-target="#employeesAdvancedFilters" aria-expanded="{% if has_active_filters %}true{% else %}false{% endif %}" aria-controls="employeesAdvancedFilters">
+            <i class="material-icons align-middle" aria-hidden="true">filter_list</i>
+            <span class="align-middle">الفلاتر والترتيب</span>
             {% if applied_filters_count %}<span class="badge badge-light mr-1">{{ applied_filters_count }}</span>{% endif %}
+        </button>
     </div>
     <div id="employeesAdvancedFilters" class="collapse {% if has_active_filters %}show{% endif %}">
         <div class="card-body">
-            <form method="get" >
+            <form method="get">
                 <div class="row align-items-end text-right" dir="rtl">
                     <div class="col-12 col-md-4 col-lg-3 mb-2">
-                        <label class="small font-weight-bold">بحث</label>
-                        <input type="text" name="q" value="{{ filters.q }}" class="form-control" placeholder="الاسم أو المستخدم أو الهاتف">
+                        <label for="employees-filter-q" class="small font-weight-bold">بحث</label>
+                        <input id="employees-filter-q" type="text" name="q" value="{{ filters.q }}" class="form-control" placeholder="الاسم أو المستخدم أو الهاتف">
                     </div>
                     <div class="col-12 col-md-4 col-lg-3 mb-2">
-                        <label class="small font-weight-bold">المسمى الوظيفي</label>
-                        <select name="job_title" class="form-control">
+                        <label for="employees-filter-job-title" class="small font-weight-bold">المسمى الوظيفي</label>
+                        <select id="employees-filter-job-title" name="job_title" class="form-control">
                             <option value="">الكل</option>
                             {% for job_title in job_title_options %}
                                 <option value="{{ job_title.id }}" {% if filters.job_title == job_title.id|stringformat:"s" %}selected{% endif %}>{{ job_title.title_name }}</option>
@@ -39,8 +37,8 @@
                         </select>
                     </div>
                     <div class="col-12 col-md-4 col-lg-3 mb-2">
-                        <label class="small font-weight-bold">القسم</label>
-                        <select name="department" class="form-control">
+                        <label for="employees-filter-department" class="small font-weight-bold">القسم</label>
+                        <select id="employees-filter-department" name="department" class="form-control">
                             <option value="">الكل</option>
                             {% for department in department_options %}
                                 <option value="{{ department.id }}" {% if filters.department == department.id|stringformat:"s" %}selected{% endif %}>{{ department.name }}</option>
@@ -48,32 +46,32 @@
                         </select>
                     </div>
                     <div class="col-12 col-md-4 col-lg-3 mb-2">
-                        <label class="small font-weight-bold">حالة الحساب</label>
-                        <select name="status" class="form-control">
+                        <label for="employees-filter-status" class="small font-weight-bold">حالة الحساب</label>
+                        <select id="employees-filter-status" name="status" class="form-control">
                             <option value="">الكل</option>
                             <option value="active" {% if filters.status == "active" %}selected{% endif %}>نشط</option>
                             <option value="inactive" {% if filters.status == "inactive" %}selected{% endif %}>غير نشط</option>
                         </select>
                     </div>
                     <div class="col-12 col-md-4 col-lg-3 mb-2">
-                        <label class="small font-weight-bold">هل هو مهندس؟</label>
-                        <select name="is_engineer" class="form-control">
+                        <label for="employees-filter-is-engineer" class="small font-weight-bold">هل هو مهندس؟</label>
+                        <select id="employees-filter-is-engineer" name="is_engineer" class="form-control">
                             <option value="">الكل</option>
                             <option value="1" {% if filters.is_engineer == "1" %}selected{% endif %}>نعم</option>
                             <option value="0" {% if filters.is_engineer == "0" %}selected{% endif %}>لا</option>
                         </select>
                     </div>
                     <div class="col-12 col-md-4 col-lg-3 mb-2">
-                        <label class="small font-weight-bold">هل هو رئيس قسم؟</label>
-                        <select name="is_department_manager" class="form-control">
+                        <label for="employees-filter-is-department-manager" class="small font-weight-bold">هل هو رئيس قسم؟</label>
+                        <select id="employees-filter-is-department-manager" name="is_department_manager" class="form-control">
                             <option value="">الكل</option>
                             <option value="1" {% if filters.is_department_manager == "1" %}selected{% endif %}>نعم</option>
                             <option value="0" {% if filters.is_department_manager == "0" %}selected{% endif %}>لا</option>
                         </select>
                     </div>
                     <div class="col-12 col-md-4 col-lg-3 mb-2">
-                        <label class="small font-weight-bold">طريقة الترتيب</label>
-                        <select name="ordering" class="form-control">
+                        <label for="employees-filter-ordering" class="small font-weight-bold">طريقة الترتيب</label>
+                        <select id="employees-filter-ordering" name="ordering" class="form-control">
                             <option value="name" {% if not filters.ordering or filters.ordering == "name" %}selected{% endif %}>الاسم تصاعدياً</option>
                             <option value="-name" {% if filters.ordering == "-name" %}selected{% endif %}>الاسم تنازلياً</option>
                             <option value="newest" {% if filters.ordering == "newest" %}selected{% endif %}>الأحدث أولاً</option>
@@ -84,13 +82,12 @@
                         </select>
                     </div>
                 </div>
-                <div class="row mt-3 d-flex justify-content-between align-items-end text-right" dir="rtl">
-                    <div class="d-flex align-items-end mb-2">
-                        <button type="submit" class="btn btn-primary btn-sm mb-0 ml-2">تطبيق الفلاتر</button>
+                <div class="row mt-3 align-items-end text-right" dir="rtl">
+                    <div class="col-12 col-md-4 d-flex flex-wrap align-items-end gap-2 mb-2">
+                        <button type="submit" class="btn btn-primary btn-sm mb-0">تطبيق الفلاتر</button>
                         <a href="{% url 'employees' %}" class="btn btn-secondary btn-sm mb-0">مسح الفلاتر</a>
                     </div>
-                    <div class="col-12 col-md-8 mb-2 " dir="rtl">
-
+                    <div class="col-12 col-md-8 mb-2" dir="rtl">
                         {% include "partials/applied_filters.html" %}
                     </div>
                 </div>
@@ -100,19 +97,22 @@
     </div>
 </div>
 
-<div class="card text-right">
-    <div class="card-header card-header-icon card-header-primary ">
-        <div class="card-icon icon float-right">
-            <i class="material-icons">assignment</i>
+<div class="card text-right" dir="rtl">
+    <div class="card-header card-header-icon card-header-primary d-flex flex-wrap align-items-center justify-content-between gap-2">
+        <div class="d-flex align-items-center">
+            <div class="card-icon">
+                <i class="material-icons" aria-hidden="true">assignment</i>
+            </div>
+            <h4 class="card-title mb-0 mr-2">قائمة الموظفين</h4>
         </div>
         {% if can_add_employees %}
-            <div class="float-left">
-                <a href="{% url 'add_employee' %}" class="btn btn-sm btn-primary btn-round" style="margin-top: -10px;">
-                    <i class="material-icons">add</i>
-                </a>
-            </div>
+            <a href="{% url 'add_employee' %}"
+               class="btn btn-sm btn-primary btn-round"
+               aria-label="إضافة موظف جديد"
+               title="إضافة موظف جديد">
+                <i class="material-icons" aria-hidden="true">add</i>
+            </a>
         {% endif %}
-        <h4 class="card-title">قائمة الموظفين</h4>
     </div>
     <div class="card-body table-full-width">
         <div class="table-responsive">
@@ -143,7 +143,7 @@
                         </tr>
                     {% empty %}
                         <tr>
-                            <td colspan="5" class="text-center text-muted py-4">لا توجد نتائج مطابقة للفلاتر.</td>
+                            <td colspan="4" class="text-center text-muted py-4">لا توجد نتائج مطابقة للفلاتر.</td>
                         </tr>
                     {% endfor %}
                 </tbody>

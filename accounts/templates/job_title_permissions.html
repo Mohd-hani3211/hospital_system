@@ -5,38 +5,6 @@
 {% endblock title %}
 
 {% block content %}
-<style>
-    #permissions-form .form-check {
-        padding: 0;
-    }
-
-    #permissions-form .form-check .form-check-label {
-        display: inline-flex;
-        align-items: center;
-        gap: .55rem;
-        padding: 0;
-        cursor: pointer;
-    }
-
-    #permissions-form .form-check .form-check-input {
-        position: static;
-        width: 18px;
-        height: 18px;
-        margin: 0;
-        opacity: 1;
-        overflow: visible;
-        pointer-events: auto;
-        accent-color: #0F6CBD;
-        flex: 0 0 auto;
-        z-index: auto;
-    }
-
-    #permissions-form .form-check .form-check-input:disabled {
-        cursor: not-allowed;
-        opacity: .55;
-    }
-</style>
-
 <div class="container-fluid py-4 text-right" dir="rtl">
     <form method="POST" id="permissions-form">
         {% csrf_token %}
@@ -48,13 +16,13 @@
         <div class="card shadow-sm border-0 mb-4 text-right">
             <div class="card-header bg-white border-bottom p-3">
                 <h5 class="mb-0 font-weight-bold">
-                    <i class="material-icons align-middle text-primary ml-1">tune</i>
+                    <i class="material-icons align-middle text-primary ml-1" aria-hidden="true">tune</i>
                     خيارات الاختيار السريع للرتب الأساسية
                 </h5>
             </div>
             <div class="card-body p-4">
                 <div class="form-group mb-3">
-                    <label class="font-weight-bold" for="id_job_title_name">اسم المسمى الوظيفي</label>
+                    <label class="font-weight-bold" for="id_job_title_name">اسم المسمى الوظيفي <span class="text-danger" aria-hidden="true">*</span></label>
                     <input type="text" name="job_title_name" id="id_job_title_name" class="form-control bg-white" value="{{ job_title_name|default:job_title.title_name }}" required>
                     {% if job_title_name_error %}
                         <small class="text-danger d-block mt-1">{{ job_title_name_error }}</small>
@@ -87,7 +55,7 @@
         <div class="card shadow-sm border-0 mb-4">
             <div class="card-header bg-white border-bottom p-3">
                 <h5 class="mb-0 font-weight-bold">
-                    <i class="material-icons align-middle text-danger ml-1">admin_panel_settings</i>
+                    <i class="material-icons align-middle text-danger ml-1" aria-hidden="true">admin_panel_settings</i>
                     صلاحية تهيئة النظام
                 </h5>
             </div>
@@ -108,7 +76,7 @@
         <div class="card shadow-sm border-0 mb-4">
             <div class="card-header bg-white border-bottom p-3">
                 <h5 class="mb-0 font-weight-bold">
-                    <i class="material-icons align-middle text-primary ml-1">settings</i>
+                    <i class="material-icons align-middle text-primary ml-1" aria-hidden="true">settings</i>
                     صلاحيات إدارة النظام
                 </h5>
             </div>
@@ -130,7 +98,7 @@
         <div class="card shadow-sm border-0 mb-4">
             <div class="card-header bg-white border-bottom p-3">
                 <h5 class="mb-0 font-weight-bold">
-                    <i class="material-icons align-middle text-info ml-1">groups</i>
+                    <i class="material-icons align-middle text-info ml-1" aria-hidden="true">groups</i>
                     صلاحيات إدارة الموظفين
                 </h5>
             </div>
@@ -179,7 +147,7 @@
         <div class="card shadow-sm border-0 mb-4">
             <div class="card-header bg-white border-bottom p-3">
                 <h5 class="mb-0 font-weight-bold">
-                    <i class="material-icons align-middle text-warning ml-1">badge</i>
+                    <i class="material-icons align-middle text-warning ml-1" aria-hidden="true">badge</i>
                     صلاحيات المسميات الوظيفية
                 </h5>
             </div>
@@ -228,7 +196,7 @@
         <div class="card shadow-sm border-0 mb-4">
             <div class="card-header bg-white border-bottom p-3">
                 <h5 class="mb-0 font-weight-bold">
-                    <i class="material-icons align-middle text-success ml-1">account_tree</i>
+                    <i class="material-icons align-middle text-success ml-1" aria-hidden="true">account_tree</i>
                     صلاحيات البنية التنظيمية
                 </h5>
             </div>
@@ -286,7 +254,7 @@
         <div class="card shadow-sm border-0 mb-4">
             <div class="card-header bg-white border-bottom p-3">
                 <h5 class="mb-0 font-weight-bold">
-                    <i class="material-icons align-middle text-secondary ml-1">history</i>
+                    <i class="material-icons align-middle text-secondary ml-1" aria-hidden="true">history</i>
                     صلاحيات السجلات والنسخ الاحتياطي
                 </h5>
             </div>
@@ -316,7 +284,7 @@
 
         <div class="card shadow-sm border-0 mb-4">
             <div class="card-header bg-white border-bottom p-3">
-                <h5 class="mb-0 font-weight-bold"><i class="material-icons align-middle text-primary ml-1">build</i> صلاحيات طلبات الصيانة</h5>
+                <h5 class="mb-0 font-weight-bold"><i class="material-icons align-middle text-primary ml-1" aria-hidden="true">build</i> صلاحيات طلبات الصيانة</h5>
             </div>
             <div class="card-body p-4">
                 <div class="row">
@@ -339,7 +307,7 @@
 
         <div class="card shadow-sm border-0 mb-4">
             <div class="card-header bg-white border-bottom p-3">
-                <h5 class="mb-0 font-weight-bold"><i class="material-icons align-middle text-info ml-1">inventory_2</i> صلاحيات قطع الغيار</h5>
+                <h5 class="mb-0 font-weight-bold"><i class="material-icons align-middle text-info ml-1" aria-hidden="true">inventory_2</i> صلاحيات قطع الغيار</h5>
             </div>
             <div class="card-body p-4">
                 <div class="row mb-3">
@@ -368,20 +336,21 @@
                             </div>
                             <div id="store-details" class="approval-details">
                                 <div class="form-group">
-                                    <label for="{{ form.store_approval_order.id_for_label }}">{{ form.store_approval_order.label }}</label>
                                     {% if form.has_store_approval_levels %}
+                                        <label for="{{ form.store_approval_order.id_for_label }}">{{ form.store_approval_order.label }}</label>
                                         {{ form.store_approval_order }}
                                         <small class="text-danger">{{ form.store_approval_order.errors.0 }}</small>
                                     {% else %}
+                                        <span class="permissions-group-label">{{ form.store_approval_order.label }}</span>
                                         <div class="alert alert-info mb-0">لا توجد مستويات تعميد مضافة لهذا النوع. يرجى إضافتها من إعدادات النظام.</div>
                                     {% endif %}
                                 </div>
                                 <div class="form-group">
-                                    <label>{{ form.store_delegation_levels.label }}</label>
+                                    <span class="permissions-group-label">{{ form.store_delegation_levels.label }}</span>
                                     <div class="border rounded p-2">
                                         {% for checkbox in form.store_delegation_levels %}
                                             <div class="form-check text-right">
-                                                <label class="form-check-label">
+                                                <label class="form-check-label" for="{{ checkbox.id_for_label }}">
                                                     {{ checkbox.tag }}
                                                     {{ checkbox.choice_label }}
                                                 </label>
@@ -406,20 +375,21 @@
                             </div>
                             <div id="purchase-details" class="approval-details">
                                 <div class="form-group">
-                                    <label for="{{ form.purchase_approval_order.id_for_label }}">{{ form.purchase_approval_order.label }}</label>
                                     {% if form.has_purchase_approval_levels %}
+                                        <label for="{{ form.purchase_approval_order.id_for_label }}">{{ form.purchase_approval_order.label }}</label>
                                         {{ form.purchase_approval_order }}
                                         <small class="text-danger">{{ form.purchase_approval_order.errors.0 }}</small>
                                     {% else %}
+                                        <span class="permissions-group-label">{{ form.purchase_approval_order.label }}</span>
                                         <div class="alert alert-info mb-0">لا توجد مستويات تعميد مضافة لهذا النوع. يرجى إضافتها من إعدادات النظام.</div>
                                     {% endif %}
                                 </div>
                                 <div class="form-group">
-                                    <label>{{ form.purchase_delegation_levels.label }}</label>
+                                    <span class="permissions-group-label">{{ form.purchase_delegation_levels.label }}</span>
                                     <div class="border rounded p-2">
                                         {% for checkbox in form.purchase_delegation_levels %}
                                             <div class="form-check text-right">
-                                                <label class="form-check-label">
+                                                <label class="form-check-label" for="{{ checkbox.id_for_label }}">
                                                     {{ checkbox.tag }}
                                                     {{ checkbox.choice_label }}
                                                 </label>
@@ -439,7 +409,7 @@
 
         <div class="card shadow-sm border-0 mb-4">
             <div class="card-header bg-white border-bottom p-3">
-                <h5 class="mb-0 font-weight-bold"><i class="material-icons align-middle text-success ml-1">task_alt</i> صلاحيات تقارير الإنجاز</h5>
+                <h5 class="mb-0 font-weight-bold"><i class="material-icons align-middle text-success ml-1" aria-hidden="true">task_alt</i> صلاحيات تقارير الإنجاز</h5>
             </div>
             <div class="card-body p-4">
                 <div class="row mb-3">
@@ -466,20 +436,21 @@
                     </div>
                     <div id="achievement-details" class="approval-details">
                         <div class="form-group">
-                            <label for="{{ form.achievement_approval_order.id_for_label }}">{{ form.achievement_approval_order.label }}</label>
                             {% if form.has_achievement_approval_levels %}
+                                <label for="{{ form.achievement_approval_order.id_for_label }}">{{ form.achievement_approval_order.label }}</label>
                                 {{ form.achievement_approval_order }}
                                 <small class="text-danger">{{ form.achievement_approval_order.errors.0 }}</small>
                             {% else %}
+                                <span class="permissions-group-label">{{ form.achievement_approval_order.label }}</span>
                                 <div class="alert alert-info mb-0">لا توجد مستويات تعميد مضافة لهذا النوع. يرجى إضافتها من إعدادات النظام.</div>
                             {% endif %}
                         </div>
                         <div class="form-group">
-                            <label>{{ form.achievement_delegation_levels.label }}</label>
+                            <span class="permissions-group-label">{{ form.achievement_delegation_levels.label }}</span>
                             <div class="border rounded p-2">
                                 {% for checkbox in form.achievement_delegation_levels %}
                                     <div class="form-check text-right">
-                                        <label class="form-check-label">
+                                        <label class="form-check-label" for="{{ checkbox.id_for_label }}">
                                             {{ checkbox.tag }}
                                             {{ checkbox.choice_label }}
                                         </label>
@@ -495,8 +466,8 @@
             </div>
         </div>
 
-        <div class="text-right">
-            <button type="submit" class="btn btn-success"><i class="material-icons align-middle ml-1">save</i> حفظ الاسم والصلاحيات</button>
+        <div class="d-flex flex-wrap align-items-center gap-2 text-right">
+            <button type="submit" class="btn btn-success"><i class="material-icons align-middle ml-1" aria-hidden="true">save</i> حفظ الاسم والصلاحيات</button>
             <a href="{% url 'roles' %}" class="btn btn-secondary">إلغاء</a>
         </div>
     </form>

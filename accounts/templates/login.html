@@ -29,7 +29,7 @@
           {% if system_settings.logo %}
             <img src="{{ system_settings.logo.url }}" alt="{{ display_name }}">
           {% else %}
-            <i class="material-icons">local_hospital</i>
+            <i class="material-icons" aria-hidden="true">local_hospital</i>
           {% endif %}
         </span>
         <span>
@@ -43,7 +43,7 @@
       <section class="login-panel" aria-labelledby="login-title">
         <div class="login-hero">
           <div class="login-hero-badge">
-            <i class="material-icons">health_and_safety</i>
+            <i class="material-icons" aria-hidden="true">health_and_safety</i>
             بيئة صيانة طبية موثوقة
           </div>
           <h1>{{ system_name }}</h1>
@@ -51,15 +51,15 @@
 
           <div class="login-feature-grid">
             <div class="login-feature-card">
-              <i class="material-icons">assignment_turned_in</i>
+              <i class="material-icons" aria-hidden="true">assignment_turned_in</i>
               <span>متابعة دورة الطلب</span>
             </div>
             <div class="login-feature-card">
-              <i class="material-icons">inventory_2</i>
+              <i class="material-icons" aria-hidden="true">inventory_2</i>
               <span>إدارة قطع الغيار</span>
             </div>
             <div class="login-feature-card">
-              <i class="material-icons">verified_user</i>
+              <i class="material-icons" aria-hidden="true">verified_user</i>
               <span>صلاحيات مؤسسية</span>
             </div>
           </div>
@@ -74,7 +74,7 @@
               {% if system_settings.logo %}
                 <img src="{{ system_settings.logo.url }}" alt="{{ display_name }}">
               {% else %}
-                <i class="material-icons">local_hospital</i>
+                <i class="material-icons" aria-hidden="true">local_hospital</i>
               {% endif %}
             </div>
             <span class="login-eyebrow">تسجيل الدخول</span>
@@ -86,7 +86,7 @@
             <div class="login-messages">
               {% for message in messages %}
                 <div class="alert login-alert alert-{{ message.tags }} mb-2" role="alert">
-                  <i class="material-icons">info</i>
+                  <i class="material-icons" aria-hidden="true">info</i>
                   <span>{{ message }}</span>
                 </div>
               {% endfor %}
@@ -96,66 +96,85 @@
           <div class="login-form-group">
             <label for="login-username">اسم المستخدم</label>
             <div class="login-input-wrap">
-              <i class="material-icons login-input-icon">person_outline</i>
-              <input id="login-username" type="text" class="form-control login-control" placeholder="أدخل اسم المستخدم" name="username" value="{{ username }}" autocomplete="username" required autofocus>
+              <i class="material-icons login-input-icon" aria-hidden="true">person_outline</i>
+              <input id="login-username"
+                     type="text"
+                     class="form-control login-control text-right"
+                     dir="ltr"
+                     placeholder="أدخل اسم المستخدم"
+                     name="username"
+                     value="{{ username }}"
+                     autocomplete="username"
+                     required
+                     autofocus>
             </div>
           </div>
 
           <div class="login-form-group">
             <label for="login-password">كلمة المرور</label>
             <div class="login-input-wrap">
-              <i class="material-icons login-input-icon">lock_outline</i>
-              <input id="login-password" type="password" class="form-control login-control" placeholder="أدخل كلمة المرور" name="password" autocomplete="current-password" required>
-              <button class="login-password-toggle" type="button" aria-label="إظهار كلمة المرور" aria-pressed="false" data-target="login-password">
-                <i class="material-icons">visibility</i>
+              <i class="material-icons login-input-icon" aria-hidden="true">lock_outline</i>
+              <input id="login-password"
+                     type="password"
+                     class="form-control login-control text-right"
+                     dir="ltr"
+                     placeholder="أدخل كلمة المرور"
+                     name="password"
+                     autocomplete="current-password"
+                     required>
+              <button class="login-password-toggle"
+                      type="button"
+                      aria-label="إظهار كلمة المرور"
+                      title="إظهار كلمة المرور"
+                      aria-pressed="false"
+                      data-target="login-password">
+                <i class="material-icons" aria-hidden="true">visibility</i>
               </button>
             </div>
           </div>
 
           <button type="submit" class="btn login-submit-btn btn-block">
-            <i class="material-icons">login</i>
+            <i class="material-icons" aria-hidden="true">login</i>
             تسجيل الدخول
           </button>
 
           <div class="login-support-note">
-            <i class="material-icons">support_agent</i>
+            <i class="material-icons" aria-hidden="true">support_agent</i>
             في حال تعذر الدخول، تواصل مع مسؤول النظام في الجهة.
-            
           </div>
           <div class="hmms-footer-developer" style="margin-top: 10px;" aria-label="بيانات مطور النظام">
-                <span class="hmms-footer-chip hmms-footer-developer-name">
-                  <i class="material-icons" aria-hidden="true">code</i>
-                  تطوير: محمد هاني
-                </span>
-                <span class="hmms-footer-chip hmms-footer-developer-name">
-                  <i class="material-icons" aria-hidden="true">code</i>
-                  اعداد وتصميم: سام الحبري
-                </span>
-                <a class="hmms-footer-chip" href="tel:777970828">
-                  <i class="material-icons" aria-hidden="true">phone</i>
-                  هاتف(1): 777970828
-                </a>
-                <a class="hmms-footer-chip" href="tel:776565933">
-                  <i class="material-icons" aria-hidden="true">phone</i>
-                  هاتف(2): 776565933
-                </a>
-                <a class="hmms-footer-chip" href="https://wa.me/967777970828" target="_blank" rel="noopener">
-                  <i class="fa fa-whatsapp" aria-hidden="true"></i>
-                  واتساب(1): 777970828
-                </a>
-                <a class="hmms-footer-chip" href="https://wa.me/967776565933" target="_blank" rel="noopener">
-                  <i class="fa fa-whatsapp" aria-hidden="true"></i>
-                  واتساب(2): 776565933
-                </a>
-                
-              </div>
+            <span class="hmms-footer-chip hmms-footer-developer-name">
+              <i class="material-icons" aria-hidden="true">code</i>
+              تطوير: محمد هاني
+            </span>
+            <span class="hmms-footer-chip hmms-footer-developer-name">
+              <i class="material-icons" aria-hidden="true">code</i>
+              اعداد وتصميم: سام الحبري
+            </span>
+            <a class="hmms-footer-chip" href="tel:777970828">
+              <i class="material-icons" aria-hidden="true">phone</i>
+              هاتف(1): <span dir="ltr">777970828</span>
+            </a>
+            <a class="hmms-footer-chip" href="tel:776565933">
+              <i class="material-icons" aria-hidden="true">phone</i>
+              هاتف(2): <span dir="ltr">776565933</span>
+            </a>
+            <a class="hmms-footer-chip" href="https://wa.me/967777970828" target="_blank" rel="noopener noreferrer">
+              <i class="fa fa-whatsapp" aria-hidden="true"></i>
+              واتساب(1): <span dir="ltr">777970828</span>
+            </a>
+            <a class="hmms-footer-chip" href="https://wa.me/967776565933" target="_blank" rel="noopener noreferrer">
+              <i class="fa fa-whatsapp" aria-hidden="true"></i>
+              واتساب(2): <span dir="ltr">776565933</span>
+            </a>
+          </div>
         </form>
       </section>
     </main>
 
     <footer class="login-footer">
-      <span>Version {{ system_version|default:"1.0" }}</span>
-      <span>© {% now "Y" %} {{ display_name }}</span>
+      <span>الإصدار <span dir="ltr" class="d-inline-block">{{ system_version|default:"1.0" }}</span></span>
+      <span>© <span dir="ltr">{% now "Y" %}</span> {{ display_name }}</span>
     </footer>
   {% endwith %}
 
@@ -174,6 +193,7 @@
           input.type = showPassword ? "text" : "password";
           button.setAttribute("aria-pressed", showPassword ? "true" : "false");
           button.setAttribute("aria-label", showPassword ? "إخفاء كلمة المرور" : "إظهار كلمة المرور");
+          button.setAttribute("title", showPassword ? "إخفاء كلمة المرور" : "إظهار كلمة المرور");
           icon.textContent = showPassword ? "visibility_off" : "visibility";
           input.focus();
         });

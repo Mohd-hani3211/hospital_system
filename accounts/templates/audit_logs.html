@@ -6,46 +6,46 @@
     <div class="row">
       <div class="col-12">
         <div class="card">
-          <div class="card-header card-header-primary d-flex justify-content-between align-items-center">
+          <div class="card-header card-header-primary d-flex flex-wrap justify-content-between align-items-center gap-2">
             <div>
               <h4 class="card-title mb-0">سجل العمليات</h4>
               <p class="card-category mb-0">عرض وتتبع العمليات المهمة داخل النظام</p>
             </div>
-            <i class="material-icons">history</i>
+            <i class="material-icons" aria-hidden="true">history</i>
           </div>
           <div class="card-body">
             <form method="get" class="mb-4">
-              <div class="row">
-                <div class="col-md-3 mb-3">
-                  <label class="bmd-label-floating">المستخدم</label>
-                  <input type="text" name="user" value="{{ filters.user }}" class="form-control">
+              <div class="row text-right">
+                <div class="col-12 col-md-3 mb-3">
+                  <label for="audit-filter-user" class="bmd-label-floating">المستخدم</label>
+                  <input id="audit-filter-user" type="text" name="user" value="{{ filters.user }}" class="form-control">
                 </div>
-                <div class="col-md-3 mb-3">
-                  <label>نوع العملية</label>
-                  <select name="action_type" class="form-control">
+                <div class="col-12 col-md-3 mb-3">
+                  <label for="audit-filter-action-type">نوع العملية</label>
+                  <select id="audit-filter-action-type" name="action_type" class="form-control">
                     <option value="">الكل</option>
                     {% for value, label in action_choices %}
                       <option value="{{ value }}" {% if filters.action_type == value %}selected{% endif %}>{{ label }}</option>
                     {% endfor %}
                   </select>
                 </div>
-                <div class="col-md-2 mb-3">
-                  <label class="bmd-label-floating">اسم الموديل</label>
-                  <input type="text" name="model_name" value="{{ filters.model_name }}" class="form-control">
+                <div class="col-12 col-md-2 mb-3">
+                  <label for="audit-filter-model-name" class="bmd-label-floating">اسم الموديل</label>
+                  <input id="audit-filter-model-name" type="text" name="model_name" value="{{ filters.model_name }}" class="form-control">
                 </div>
-                <div class="col-md-2 mb-3">
-                  <label>من تاريخ</label>
-                  <input type="date" name="date_from" value="{{ filters.date_from }}" class="form-control">
+                <div class="col-12 col-md-2 mb-3">
+                  <label for="audit-filter-date-from">من تاريخ</label>
+                  <input id="audit-filter-date-from" type="date" name="date_from" value="{{ filters.date_from }}" class="form-control" dir="ltr">
                 </div>
-                <div class="col-md-2 mb-3">
-                  <label>إلى تاريخ</label>
-                  <input type="date" name="date_to" value="{{ filters.date_to }}" class="form-control">
+                <div class="col-12 col-md-2 mb-3">
+                  <label for="audit-filter-date-to">إلى تاريخ</label>
+                  <input id="audit-filter-date-to" type="date" name="date_to" value="{{ filters.date_to }}" class="form-control" dir="ltr">
                 </div>
               </div>
-              <div class="d-flex justify-content-end">
-                <a href="{% url 'audit_logs' %}" class="btn btn-outline-secondary ml-2">مسح</a>
+              <div class="d-flex flex-wrap justify-content-end gap-2">
+                <a href="{% url 'audit_logs' %}" class="btn btn-outline-secondary">مسح</a>
                 <button type="submit" class="btn btn-primary">
-                  <i class="material-icons align-middle">search</i>
+                  <i class="material-icons align-middle" aria-hidden="true">search</i>
                   بحث
                 </button>
               </div>
@@ -66,17 +66,20 @@
                 <tbody>
                   {% for log in audit_logs %}
                     <tr>
-                      <td>{{ log.created_at|date:"Y-m-d H:i" }}</td>
+                      <td><span dir="ltr" class="d-inline-block">{{ log.created_at|date:"Y-m-d H:i" }}</span></td>
                       <td>{{ log.user.get_full_name|default:log.user.username|default:"النظام" }}</td>
                       <td><span class="badge badge-info">{{ log.get_action_type_display }}</span></td>
                       <td>
-                        <strong>{{ log.model_name }}</strong>
-                        {% if log.object_id %}<small class="text-muted d-block">#{{ log.object_id }}</small>{% endif %}
+                        <strong dir="ltr" class="d-inline-block" style="overflow-wrap: anywhere; word-break: break-word;">{{ log.model_name }}</strong>
+                        {% if log.object_id %}<small class="text-muted d-block" dir="ltr" style="overflow-wrap: anywhere; word-break: break-word;">#{{ log.object_id }}</small>{% endif %}
                       </td>
-                      <td>{{ log.description|default:log.object_repr|truncatechars:90 }}</td>
+                      <td style="overflow-wrap: anywhere; word-break: break-word;">{{ log.description|default:log.object_repr|truncatechars:90 }}</td>
                       <td class="text-center">
-                        <a href="{% url 'audit_log_detail' log.pk %}" class="btn btn-sm btn-outline-primary">
-                          <i class="material-icons">visibility</i>
+                        <a href="{% url 'audit_log_detail' log.pk %}"
+                           class="btn btn-sm btn-outline-primary"
+                           aria-label="عرض تفاصيل العملية"
+                           title="عرض تفاصيل العملية">
+                          <i class="material-icons" aria-hidden="true">visibility</i>
                         </a>
                       </td>
                     </tr>
@@ -90,7 +93,7 @@
             </div>
 
             {% if is_paginated %}
-              <nav aria-label="Audit log pages">
+              <nav aria-label="صفحات سجل العمليات">
                 <ul class="pagination justify-content-center">
                   {% if page_obj.has_previous %}
                     <li class="page-item"><a class="page-link" href="?page={{ page_obj.previous_page_number }}&user={{ filters.user }}&action_type={{ filters.action_type }}&model_name={{ filters.model_name }}&date_from={{ filters.date_from }}&date_to={{ filters.date_to }}">السابق</a></li>

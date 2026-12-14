@@ -513,12 +513,21 @@ body.sidebar-mini .hospital-nav-section {
   display: grid !important;
 }
 
+.gap-1 {
+  gap: .25rem !important;
+}
+
 .gap-2 {
   gap: .5rem !important;
 }
 
 .gap-3 {
   gap: 1rem !important;
+}
+
+.text-break {
+  overflow-wrap: anywhere !important;
+  word-break: break-word !important;
 }
 
 .rounded-4 {
@@ -2302,5 +2311,957 @@ body.sidebar-mini .hospital-messages {
   .notifications-dropdown {
     width: calc(100vw - 24px);
     max-height: 70vh;
+  }
+}
+
+/* Employee detail hero helpers */
+.employee-hero-avatar {
+  flex: 0 0 88px;
+  width: 88px;
+  height: 88px;
+  object-fit: cover;
+}
+
+.employee-hero-info {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+/* Permissions management & user permission sources */
+.employee-permissions-page {
+  --ep-primary: var(--hmms-primary, #0F6CBD);
+  --ep-primary-soft: #EAF4FF;
+  --ep-success: var(--hmms-success, #2E7D32);
+  --ep-success-soft: #EAF7ED;
+  --ep-danger: var(--hmms-danger, #D32F2F);
+  --ep-danger-soft: #FDECEC;
+  --ep-warning: var(--hmms-warning, #ED6C02);
+  --ep-warning-soft: #FFF4E8;
+  --ep-surface: #FFFFFF;
+  --ep-muted-surface: #F8FAFC;
+  --ep-border: var(--hmms-border, #E5E7EB);
+  --ep-text: var(--hmms-text, #1F2937);
+  --ep-muted: var(--hmms-muted, #6B7280);
+  --ep-radius: 14px;
+  color: var(--ep-text);
+  font-family: inherit;
+}
+
+.user-permission-sources-card {
+  --ups-primary: var(--hmms-primary, #0F6CBD);
+  --ups-success: var(--hmms-success, #2E7D32);
+  --ups-danger: var(--hmms-danger, #D32F2F);
+  --ups-warning: var(--hmms-warning, #ED6C02);
+  --ups-border: var(--hmms-border, #E5E7EB);
+  --ups-text: var(--hmms-text, #1F2937);
+  --ups-muted: var(--hmms-muted, #6B7280);
+  border-radius: 16px;
+  overflow: hidden;
+}
+
+.employee-permissions-page *,
+.user-permission-sources-card * {
+  letter-spacing: 0 !important;
+}
+
+.employee-permissions-page .permissions-shell {
+  max-width: 1480px;
+  margin: 0 auto;
+}
+
+.employee-permissions-page .permissions-hero {
+  border: 1px solid rgba(15, 108, 189, .12);
+  border-radius: 18px;
+  background: linear-gradient(135deg, #FFFFFF 0%, #F7FBFF 100%);
+  box-shadow: 0 14px 34px rgba(15, 23, 42, .07);
+  overflow: hidden;
+}
+
+.employee-permissions-page .permissions-hero-body {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 22px;
+}
+
+.employee-permissions-page .hero-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  min-width: 0;
+}
+
+.employee-permissions-page .hero-main > div,
+.user-permission-sources-card .permission-source-title > div {
+  min-width: 0;
+}
+
+.employee-permissions-page .hero-icon,
+.employee-permissions-page .panel-icon,
+.user-permission-sources-card .permission-source-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #EAF4FF;
+  color: var(--hmms-primary, #0F6CBD);
+}
+
+.employee-permissions-page .hero-icon {
+  width: 48px;
+  height: 48px;
+  flex: 0 0 48px;
+  border-radius: 14px;
+  background: var(--ep-primary-soft);
+  color: var(--ep-primary);
+}
+
+.employee-permissions-page .hero-icon .material-icons {
+  font-size: 25px;
+}
+
+.employee-permissions-page .hero-eyebrow {
+  display: block;
+  margin-bottom: 3px;
+  color: var(--ep-primary);
+  font-size: .78rem;
+  font-weight: 800;
+}
+
+.employee-permissions-page .hero-title {
+  margin: 0;
+  color: var(--ep-text);
+  font-size: 1.35rem;
+  font-weight: 800;
+  line-height: 1.45;
+}
+
+.employee-permissions-page .hero-subtitle {
+  max-width: 760px;
+  margin: 7px 0 0;
+  color: var(--ep-muted);
+  font-size: .9rem;
+  line-height: 1.8;
+}
+
+.employee-permissions-page .hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.employee-permissions-page .hero-actions .btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: 10px;
+  margin: 0;
+  padding: 8px 12px;
+  font-size: .82rem;
+  line-height: 1.4;
+  white-space: normal;
+}
+
+.employee-permissions-page .hero-actions .material-icons,
+.employee-permissions-page .permission-actions .material-icons,
+.user-permission-sources-card .permission-source-header .btn .material-icons {
+  font-size: 18px;
+}
+
+.employee-permissions-page .employee-summary {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(140px, 1fr));
+  gap: 10px;
+  padding: 0 22px 22px;
+}
+
+.employee-permissions-page .summary-item {
+  min-width: 0;
+  border: 1px solid var(--ep-border);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, .82);
+  padding: 11px 12px;
+}
+
+.employee-permissions-page .summary-item small {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--ep-muted);
+  font-size: .76rem;
+  font-weight: 700;
+}
+
+.employee-permissions-page .summary-item strong {
+  display: block;
+  overflow: hidden;
+  color: var(--ep-text);
+  font-size: .93rem;
+  font-weight: 800;
+  line-height: 1.55;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.employee-permissions-page .status-badge {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: .76rem;
+  font-weight: 800;
+  line-height: 1.2;
+}
+
+.employee-permissions-page .status-badge.is-active {
+  background: var(--ep-success-soft);
+  color: var(--ep-success);
+}
+
+.employee-permissions-page .status-badge.is-inactive {
+  background: var(--ep-danger-soft);
+  color: var(--ep-danger);
+}
+
+.employee-permissions-page .permission-panel {
+  border: 1px solid var(--ep-border);
+  border-radius: 18px;
+  background: var(--ep-surface);
+  box-shadow: 0 12px 28px rgba(15, 23, 42, .06);
+  overflow: hidden;
+}
+
+.employee-permissions-page .permission-panel + .permission-panel {
+  margin-top: 18px;
+}
+
+.employee-permissions-page .panel-toggle {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border: 0;
+  border-bottom: 1px solid var(--ep-border);
+  background: #FFFFFF;
+  padding: 16px 18px;
+  color: inherit;
+  text-align: right;
+  cursor: pointer;
+}
+
+.employee-permissions-page .panel-toggle:focus {
+  outline: 2px solid rgba(15, 108, 189, .24);
+  outline-offset: -2px;
+}
+
+.employee-permissions-page .panel-heading {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+}
+
+.employee-permissions-page .panel-heading > span:last-child {
+  min-width: 0;
+}
+
+.employee-permissions-page .panel-icon {
+  width: 38px;
+  height: 38px;
+  flex: 0 0 38px;
+  border-radius: 12px;
+  background: var(--ep-primary-soft);
+  color: var(--ep-primary);
+}
+
+.employee-permissions-page .panel-icon.is-success {
+  background: var(--ep-success-soft);
+  color: var(--ep-success);
+}
+
+.employee-permissions-page .panel-icon.is-danger {
+  background: var(--ep-danger-soft);
+  color: var(--ep-danger);
+}
+
+.employee-permissions-page .panel-icon.is-warning {
+  background: var(--ep-warning-soft);
+  color: var(--ep-warning);
+}
+
+.employee-permissions-page .panel-icon .material-icons {
+  font-size: 21px;
+}
+
+.employee-permissions-page .panel-title {
+  margin: 0;
+  color: var(--ep-text);
+  font-size: 1rem;
+  font-weight: 800;
+  line-height: 1.45;
+}
+
+.employee-permissions-page .panel-description {
+  margin: 2px 0 0;
+  color: var(--ep-muted);
+  font-size: .8rem;
+  line-height: 1.7;
+}
+
+.employee-permissions-page .panel-chevron {
+  color: var(--ep-muted);
+  font-size: 22px;
+  transition: transform .2s ease;
+}
+
+.employee-permissions-page .panel-toggle.collapsed .panel-chevron {
+  transform: rotate(180deg);
+}
+
+.employee-permissions-page .panel-body {
+  padding: 18px;
+  background: #FFFFFF;
+}
+
+.employee-permissions-page .permission-group,
+.user-permission-sources-card .permission-source-group {
+  border: 1px solid #EEF2F7;
+  border-radius: 14px;
+  background: #F8FAFC;
+}
+
+.employee-permissions-page .permission-group {
+  padding: 16px;
+  background: var(--ep-muted-surface);
+}
+
+.employee-permissions-page .permission-group + .permission-group,
+.user-permission-sources-card .permission-source-group + .permission-source-group {
+  margin-top: 14px;
+}
+
+.employee-permissions-page .permission-group-title,
+.user-permission-sources-card .permission-source-group-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  color: var(--hmms-text, #1F2937);
+  font-weight: 800;
+}
+
+.employee-permissions-page .permission-group-title {
+  color: var(--ep-text);
+  font-size: .93rem;
+}
+
+.employee-permissions-page .permission-group-title::before,
+.user-permission-sources-card .permission-source-group-title::before {
+  content: "";
+  display: inline-block;
+  flex: 0 0 6px;
+  width: 6px;
+  height: 22px;
+  border-radius: 999px;
+  background: var(--hmms-primary, #0F6CBD);
+}
+
+.employee-permissions-page .permission-list,
+.user-permission-sources-card .permission-source-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 10px;
+}
+
+.employee-permissions-page .permission-row {
+  min-width: 0;
+  min-height: 66px;
+  border: 1px solid #E7EDF3;
+  border-radius: 12px;
+  background: #FFFFFF;
+  padding: 12px;
+  transition: border-color .15s ease, box-shadow .15s ease, transform .15s ease;
+}
+
+.employee-permissions-page label.permission-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 0;
+  cursor: pointer;
+}
+
+.employee-permissions-page label.permission-row:hover {
+  border-color: rgba(15, 108, 189, .32);
+  box-shadow: 0 10px 20px rgba(15, 23, 42, .06);
+  transform: translateY(-1px);
+}
+
+.employee-permissions-page .permission-row.is-readonly,
+.employee-permissions-page .permission-row.is-muted {
+  display: block;
+}
+
+.employee-permissions-page .permission-row.is-muted {
+  color: var(--ep-muted);
+  background: #FBFCFE;
+}
+
+.employee-permissions-page .permission-row.is-denied {
+  border-color: rgba(211, 47, 47, .24);
+  background: #FFFBFB;
+}
+
+.employee-permissions-page .permission-check {
+  flex: 0 0 auto;
+  padding-top: 2px;
+}
+
+.employee-permissions-page input[type="checkbox"],
+#permissions-form .form-check .form-check-input {
+  position: static;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  opacity: 1;
+  overflow: visible;
+  pointer-events: auto;
+  accent-color: var(--hmms-primary, #0F6CBD);
+}
+
+.employee-permissions-page input[type="checkbox"]:disabled,
+#permissions-form .form-check .form-check-input:disabled {
+  cursor: not-allowed;
+  opacity: .58;
+}
+
+.employee-permissions-page .permission-content {
+  min-width: 0;
+}
+
+.employee-permissions-page .permission-name,
+.user-permission-sources-card .permission-source-name {
+  display: block;
+  color: var(--hmms-text, #1F2937);
+  font-size: .88rem;
+  font-weight: 800;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.employee-permissions-page .permission-note {
+  display: block;
+  margin-top: 5px;
+  color: var(--ep-muted);
+  font-size: .78rem;
+  line-height: 1.7;
+}
+
+.employee-permissions-page .badge-line,
+.user-permission-sources-card .permission-source-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.employee-permissions-page .badge-line {
+  margin-top: 7px;
+}
+
+.employee-permissions-page .state-badge,
+.user-permission-sources-card .source-badge {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  font-weight: 800;
+  line-height: 1.25;
+}
+
+.employee-permissions-page .state-badge {
+  min-height: 22px;
+  padding: 3px 8px;
+  font-size: .71rem;
+}
+
+.employee-permissions-page .state-badge.is-inherited,
+.user-permission-sources-card .source-badge.is-role {
+  background: #EAF4FF;
+  color: var(--hmms-primary, #0F6CBD);
+}
+
+.employee-permissions-page .state-badge.is-grant {
+  background: var(--ep-success-soft);
+  color: var(--ep-success);
+}
+
+.employee-permissions-page .state-badge.is-deny,
+.user-permission-sources-card .source-badge.is-deny {
+  background: #FDECEC;
+  color: var(--hmms-danger, #D32F2F);
+}
+
+.employee-permissions-page .state-badge.is-active,
+.user-permission-sources-card .source-badge.is-auth {
+  background: #EEF2F7;
+  color: #475569;
+}
+
+.employee-permissions-page .approval-workflow {
+  border: 1px solid #EEF2F7;
+  border-radius: 14px;
+  background: var(--ep-muted-surface);
+  padding: 16px;
+}
+
+.employee-permissions-page .approval-workflow + .approval-workflow {
+  margin-top: 14px;
+}
+
+.employee-permissions-page .workflow-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.employee-permissions-page .workflow-heading strong {
+  color: var(--ep-text);
+  font-size: .95rem;
+  font-weight: 800;
+}
+
+.employee-permissions-page .workflow-heading small {
+  color: var(--ep-muted);
+  font-size: .76rem;
+}
+
+.employee-permissions-page .approval-level-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 10px;
+}
+
+.employee-permissions-page .approval-level {
+  min-width: 0;
+  border: 1px solid #E7EDF3;
+  border-radius: 12px;
+  background: #FFFFFF;
+  padding: 12px;
+}
+
+.employee-permissions-page .approval-level-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.employee-permissions-page .approval-level-head > div {
+  min-width: 0;
+}
+
+.employee-permissions-page .level-pill {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  background: var(--ep-primary-soft);
+  color: var(--ep-primary);
+  padding: 4px 9px;
+  font-size: .73rem;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.employee-permissions-page .approval-title {
+  margin-top: 7px;
+  color: var(--ep-text);
+  font-size: .88rem;
+  font-weight: 800;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.employee-permissions-page .approval-options {
+  display: grid;
+  gap: 8px;
+  border-top: 1px solid #EEF2F7;
+  margin-top: 10px;
+  padding-top: 10px;
+}
+
+.employee-permissions-page .approval-option {
+  min-height: auto;
+  padding: 10px;
+  background: #FBFCFE;
+}
+
+.employee-permissions-page .empty-state,
+.user-permission-sources-card .empty-permissions {
+  border: 1px dashed #CBD5E1;
+  border-radius: 12px;
+  background: #FFFFFF;
+  color: var(--hmms-muted, #6B7280);
+  font-size: .86rem;
+  line-height: 1.8;
+  text-align: center;
+}
+
+.employee-permissions-page .empty-state {
+  padding: 14px;
+}
+
+.employee-permissions-page .form-errors {
+  border-radius: 12px;
+  padding: 12px 14px;
+  font-size: .86rem;
+}
+
+.employee-permissions-page .permission-actions {
+  position: sticky;
+  bottom: 12px;
+  z-index: 4;
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  border: 1px solid rgba(226, 232, 240, .92);
+  border-radius: 16px;
+  background: rgba(255, 255, 255, .95);
+  box-shadow: 0 14px 34px rgba(15, 23, 42, .12);
+  margin-top: 18px;
+  padding: 12px;
+  backdrop-filter: blur(8px);
+}
+
+.employee-permissions-page .permission-actions .btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 38px;
+  border-radius: 10px;
+  margin: 0;
+  padding: 8px 14px;
+  font-size: .86rem;
+}
+
+/* Job Title Permissions Form */
+#permissions-form .form-check {
+  padding: 0;
+}
+
+#permissions-form .form-check .form-check-label {
+  display: inline-flex;
+  align-items: center;
+  gap: .55rem;
+  max-width: 100%;
+  padding: 0;
+  cursor: pointer;
+}
+
+#permissions-form .form-check .form-check-input {
+  flex: 0 0 auto;
+  z-index: auto;
+}
+
+#permissions-form .form-check .form-check-input:disabled {
+  opacity: .55;
+}
+
+#permissions-form .permissions-group-label {
+  display: block;
+  margin-bottom: .5rem;
+  color: var(--hmms-text);
+  font-weight: 700;
+}
+
+/* User Permission Sources Card */
+.user-permission-sources-card .permission-source-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  border-bottom: 1px solid var(--ups-border);
+  background: #fff;
+  padding: 18px 20px;
+}
+
+.user-permission-sources-card .permission-source-title {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+}
+
+.user-permission-sources-card .permission-source-icon {
+  width: 42px;
+  height: 42px;
+  flex: 0 0 42px;
+  border-radius: 13px;
+}
+
+.user-permission-sources-card .permission-source-icon .material-icons {
+  font-size: 22px;
+}
+
+.user-permission-sources-card .permission-source-title h4 {
+  margin: 0;
+  color: var(--ups-text);
+  font-size: 1.05rem;
+  font-weight: 800;
+  line-height: 1.45;
+}
+
+.user-permission-sources-card .permission-source-title p {
+  margin: 4px 0 0;
+  color: var(--ups-muted);
+  font-size: .84rem;
+  line-height: 1.75;
+}
+
+.user-permission-sources-card .permission-source-summary {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(110px, 1fr));
+  gap: 10px;
+  padding: 18px 20px 0;
+}
+
+.user-permission-sources-card .permission-stat {
+  min-width: 0;
+  border: 1px solid #E7EDF3;
+  border-radius: 12px;
+  background: #F8FAFC;
+  padding: 11px 12px;
+  text-align: right;
+}
+
+.user-permission-sources-card .permission-stat small {
+  display: block;
+  color: var(--ups-muted);
+  font-size: .75rem;
+  font-weight: 700;
+}
+
+.user-permission-sources-card .permission-stat strong {
+  display: block;
+  margin-top: 3px;
+  color: var(--ups-text);
+  font-size: 1.15rem;
+  font-weight: 800;
+  line-height: 1.3;
+}
+
+.user-permission-sources-card .permission-source-body {
+  padding: 18px 20px 20px;
+}
+
+.user-permission-sources-card .permission-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-bottom: 16px;
+}
+
+.user-permission-sources-card .source-badge {
+  min-height: 23px;
+  padding: 4px 9px;
+  font-size: .72rem;
+  white-space: nowrap;
+}
+
+.user-permission-sources-card .source-badge.is-effective {
+  background: #EAF7ED;
+  color: var(--ups-success);
+}
+
+.user-permission-sources-card .source-badge.is-super {
+  background: #F3E8FF;
+  color: #7E22CE;
+}
+
+.user-permission-sources-card .source-badge.is-grant {
+  background: #ECFDF5;
+  color: #047857;
+}
+
+.user-permission-sources-card .source-badge.is-approval {
+  background: #FFF4E8;
+  color: var(--ups-warning);
+}
+
+.user-permission-sources-card .permission-source-group {
+  padding: 14px;
+}
+
+.user-permission-sources-card .permission-source-group-title {
+  color: var(--ups-text);
+  font-size: .94rem;
+}
+
+.user-permission-sources-card .permission-source-row {
+  min-width: 0;
+  border: 1px solid #E7EDF3;
+  border-radius: 12px;
+  background: #fff;
+  padding: 11px 12px;
+  text-align: right;
+}
+
+.user-permission-sources-card .permission-source-row.is-denied {
+  border-color: rgba(211, 47, 47, .22);
+  background: #FFFBFB;
+}
+
+.user-permission-sources-card .permission-source-row.is-effective {
+  border-color: rgba(15, 108, 189, .18);
+}
+
+.user-permission-sources-card .permission-source-note {
+  display: block;
+  margin-top: 4px;
+  color: var(--ups-muted);
+  font-size: .76rem;
+  line-height: 1.7;
+}
+
+.user-permission-sources-card .permission-source-badges {
+  margin-top: 8px;
+}
+
+.user-permission-sources-card .approval-workflow-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 2px 0 10px;
+  color: var(--ups-text);
+  font-size: .88rem;
+  font-weight: 800;
+}
+
+.user-permission-sources-card .approval-workflow + .approval-workflow {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid #E7EDF3;
+}
+
+.user-permission-sources-card .approval-level-line {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.user-permission-sources-card .approval-level-line > div {
+  min-width: 0;
+}
+
+.user-permission-sources-card .level-chip {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  background: #EAF4FF;
+  color: var(--ups-primary);
+  padding: 3px 8px;
+  font-size: .72rem;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.user-permission-sources-card .empty-permissions {
+  padding: 16px;
+}
+
+@media (max-width: 1199.98px) {
+  .employee-permissions-page .employee-summary {
+    grid-template-columns: repeat(3, minmax(150px, 1fr));
+  }
+}
+
+@media (max-width: 991.98px) {
+  .user-permission-sources-card .permission-source-summary {
+    grid-template-columns: repeat(2, minmax(130px, 1fr));
+  }
+}
+
+@media (max-width: 767.98px) {
+  .employee-permissions-page .permissions-hero-body {
+    flex-direction: column;
+    padding: 18px;
+  }
+
+  .employee-permissions-page .hero-main {
+    width: 100%;
+  }
+
+  .employee-permissions-page .hero-actions {
+    width: 100%;
+    justify-content: stretch;
+  }
+
+  .employee-permissions-page .hero-actions .btn {
+    flex: 1 1 100%;
+    justify-content: center;
+  }
+
+  .employee-permissions-page .employee-summary {
+    grid-template-columns: 1fr;
+    padding: 0 18px 18px;
+  }
+
+  .employee-permissions-page .summary-item strong {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .employee-permissions-page .panel-toggle {
+    align-items: flex-start;
+    padding: 14px;
+  }
+
+  .employee-permissions-page .panel-body,
+  .employee-permissions-page .permission-group,
+  .employee-permissions-page .approval-workflow {
+    padding: 14px;
+  }
+
+  .employee-permissions-page .permission-list,
+  .employee-permissions-page .approval-level-grid,
+  .user-permission-sources-card .permission-source-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .employee-permissions-page .workflow-heading,
+  .employee-permissions-page .approval-level-head,
+  .user-permission-sources-card .approval-level-line {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .employee-permissions-page .permission-actions {
+    position: static;
+    flex-direction: column-reverse;
+  }
+
+  .employee-permissions-page .permission-actions .btn {
+    width: 100%;
+  }
+
+  .user-permission-sources-card .permission-source-header {
+    flex-direction: column;
+    padding: 16px;
+  }
+
+  .user-permission-sources-card .permission-source-summary {
+    grid-template-columns: 1fr;
+    padding: 16px 16px 0;
+  }
+
+  .user-permission-sources-card .permission-source-body {
+    padding: 16px;
   }
 }

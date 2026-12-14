@@ -8,14 +8,14 @@
 <div class="container-fluid py-4" dir="rtl">
   <div class="hospital-page-header p-4 mb-4">
     <div class="row align-items-center">
-      <div class="col-lg-8 text-right mb-3 mb-lg-0">
+      <div class="col-12 col-lg-8 text-right mb-3 mb-lg-0">
         <span class="hospital-section-eyebrow d-block mb-1">تعديل الهوية المؤسسية ومعلومات التواصل</span>
         <h2 class="mb-2">تخصيص إعدادات النظام</h2>
         <p class="text-muted mb-0">عدّل القيم الجديدة مع بقاء الإعدادات الحالية ظاهرة للمراجعة.</p>
       </div>
-      <div class="col-lg-4 text-lg-left text-right">
+      <div class="col-12 col-lg-4 text-lg-left text-right">
         <a class="btn btn-outline-secondary" href="{% url 'system_settings' %}">
-          <i class="material-icons align-middle ml-1">arrow_back</i>
+          <i class="material-icons align-middle ml-1" aria-hidden="true">arrow_back</i>
           العودة لعرض الإعدادات
         </a>
       </div>
@@ -25,19 +25,19 @@
   <ul class="nav nav-tabs system-settings-tabs justify-content-start mb-4" id="systemSettingsTabs" role="tablist">
     <li class="nav-item">
       <a class="nav-link" href="{% url 'system_settings' %}">
-        <i class="material-icons align-middle ml-1">visibility</i>
+        <i class="material-icons align-middle ml-1" aria-hidden="true">visibility</i>
         عرض الإعدادات
       </a>
     </li>
     <li class="nav-item">
       <a class="nav-link active" href="{% url 'system_settings_customize' %}" aria-current="page">
-        <i class="material-icons align-middle ml-1">tune</i>
+        <i class="material-icons align-middle ml-1" aria-hidden="true">tune</i>
         تخصيص إعدادات النظام
       </a>
     </li>
     <li class="nav-item">
       <a class="nav-link" href="{% url 'approval_hierarchy_settings' %}">
-        <i class="material-icons align-middle ml-1">fact_check</i>
+        <i class="material-icons align-middle ml-1" aria-hidden="true">fact_check</i>
         إعدادات التعميدات
       </a>
     </li>
@@ -51,11 +51,11 @@
     {% endif %}
 
     <div class="row">
-      <div class="col-lg-4 mb-4">
+      <div class="col-12 col-lg-4 mb-4">
         <div class="card h-100 hospital-current-settings-card">
           <div class="card-header bg-white">
             <h4 class="card-title mb-0">
-              <i class="material-icons align-middle text-primary ml-1">history</i>
+              <i class="material-icons align-middle text-primary ml-1" aria-hidden="true">history</i>
               الإعدادات الحالية
             </h4>
           </div>
@@ -65,7 +65,7 @@
                 <img src="{{ settings_obj.logo.url }}" alt="{{ settings_obj.system_name }}" class="hospital-settings-logo mb-3">
               {% else %}
                 <div class="hospital-settings-logo d-inline-flex align-items-center justify-content-center mb-3">
-                  <i class="material-icons text-muted" style="font-size: 52px;">local_hospital</i>
+                  <i class="material-icons text-muted" style="font-size: 52px;" aria-hidden="true">local_hospital</i>
                 </div>
               {% endif %}
               <h5 class="font-weight-bold mb-1">{{ settings_obj.system_name|default:"طلبات الصيانة" }}</h5>
@@ -74,11 +74,11 @@
 
             <div class="hospital-settings-current-item">
               <small>رقم الهاتف</small>
-              <strong>{{ settings_obj.phone|default:"غير محدد" }}</strong>
+              <strong>{% if settings_obj.phone %}<span dir="ltr" class="d-inline-block">{{ settings_obj.phone }}</span>{% else %}غير محدد{% endif %}</strong>
             </div>
             <div class="hospital-settings-current-item">
               <small>البريد الإلكتروني</small>
-              <strong class="text-break">{{ settings_obj.email|default:"غير محدد" }}</strong>
+              <strong class="text-break">{% if settings_obj.email %}<span dir="ltr" class="d-inline-block" style="overflow-wrap: anywhere; word-break: break-word;">{{ settings_obj.email }}</span>{% else %}غير محدد{% endif %}</strong>
             </div>
             <div class="hospital-settings-current-item">
               <small>العنوان</small>
@@ -92,20 +92,20 @@
         </div>
       </div>
 
-      <div class="col-lg-8 mb-4">
+      <div class="col-12 col-lg-8 mb-4">
         <div class="card mb-4">
           <div class="card-header bg-white">
             <h4 class="card-title mb-0">
-              <i class="material-icons align-middle text-primary ml-1">business</i>
+              <i class="material-icons align-middle text-primary ml-1" aria-hidden="true">business</i>
               الهوية الجديدة
             </h4>
           </div>
           <div class="card-body">
             <div class="form-group text-right">
-              <label class="font-weight-bold d-block">{{ form.logo.label }}</label>
+              <label for="{{ form.logo.id_for_label }}" class="font-weight-bold d-block">{{ form.logo.label }}</label>
               <div class="hospital-logo-upload-box">
                 <div class="hospital-logo-upload-icon">
-                  <i class="material-icons">cloud_upload</i>
+                  <i class="material-icons" aria-hidden="true">cloud_upload</i>
                 </div>
                 <div class="hospital-logo-upload-content">
                   <strong class="d-block mb-1">رفع شعار جديد</strong>
@@ -116,14 +116,14 @@
               </div>
               {% if form.logo.errors %}<small class="text-danger d-block">{{ form.logo.errors }}</small>{% endif %}
             </div>
-            <div class="row">
-              <div class="col-md-6 mb-3">
-                <label>{{ form.system_name.label }}</label>
+            <div class="row text-right">
+              <div class="col-12 col-md-6 mb-3">
+                <label for="{{ form.system_name.id_for_label }}">{{ form.system_name.label }}</label>
                 {{ form.system_name }}
                 {% if form.system_name.errors %}<small class="text-danger d-block">{{ form.system_name.errors }}</small>{% endif %}
               </div>
-              <div class="col-md-6 mb-3">
-                <label>{{ form.organization_name.label }}</label>
+              <div class="col-12 col-md-6 mb-3">
+                <label for="{{ form.organization_name.id_for_label }}">{{ form.organization_name.label }}</label>
                 {{ form.organization_name }}
                 {% if form.organization_name.errors %}<small class="text-danger d-block">{{ form.organization_name.errors }}</small>{% endif %}
               </div>
@@ -134,24 +134,24 @@
         <div class="card mb-4">
           <div class="card-header bg-white">
             <h4 class="card-title mb-0">
-              <i class="material-icons align-middle text-primary ml-1">contact_phone</i>
+              <i class="material-icons align-middle text-primary ml-1" aria-hidden="true">contact_phone</i>
               بيانات التواصل الجديدة
             </h4>
           </div>
           <div class="card-body">
-            <div class="row">
-              <div class="col-md-4 mb-3">
-                <label>{{ form.phone.label }}</label>
+            <div class="row text-right">
+              <div class="col-12 col-md-4 mb-3">
+                <label for="{{ form.phone.id_for_label }}">{{ form.phone.label }}</label>
                 {{ form.phone }}
                 {% if form.phone.errors %}<small class="text-danger d-block">{{ form.phone.errors }}</small>{% endif %}
               </div>
-              <div class="col-md-4 mb-3">
-                <label>{{ form.email.label }}</label>
+              <div class="col-12 col-md-4 mb-3">
+                <label for="{{ form.email.id_for_label }}">{{ form.email.label }}</label>
                 {{ form.email }}
                 {% if form.email.errors %}<small class="text-danger d-block">{{ form.email.errors }}</small>{% endif %}
               </div>
-              <div class="col-md-4 mb-3">
-                <label>{{ form.address.label }}</label>
+              <div class="col-12 col-md-4 mb-3">
+                <label for="{{ form.address.id_for_label }}">{{ form.address.label }}</label>
                 {{ form.address }}
                 {% if form.address.errors %}<small class="text-danger d-block">{{ form.address.errors }}</small>{% endif %}
               </div>
@@ -162,19 +162,19 @@
         <div class="card mb-4">
           <div class="card-header bg-white">
             <h4 class="card-title mb-0">
-              <i class="material-icons align-middle text-primary ml-1">notes</i>
+              <i class="material-icons align-middle text-primary ml-1" aria-hidden="true">notes</i>
               النصوص والسياسات الجديدة
             </h4>
           </div>
           <div class="card-body">
-            <div class="row">
-              <div class="col-md-6 mb-3">
-                <label>{{ form.footer_text.label }}</label>
+            <div class="row text-right">
+              <div class="col-12 col-md-6 mb-3">
+                <label for="{{ form.footer_text.id_for_label }}">{{ form.footer_text.label }}</label>
                 {{ form.footer_text }}
                 {% if form.footer_text.errors %}<small class="text-danger d-block">{{ form.footer_text.errors }}</small>{% endif %}
               </div>
-              <div class="col-md-6 mb-3">
-                <label>{{ form.maintenance_policy_notes.label }}</label>
+              <div class="col-12 col-md-6 mb-3">
+                <label for="{{ form.maintenance_policy_notes.id_for_label }}">{{ form.maintenance_policy_notes.label }}</label>
                 {{ form.maintenance_policy_notes }}
                 {% if form.maintenance_policy_notes.errors %}<small class="text-danger d-block">{{ form.maintenance_policy_notes.errors }}</small>{% endif %}
               </div>
@@ -182,10 +182,10 @@
           </div>
         </div>
 
-        <div class="d-flex flex-column flex-md-row justify-content-end mb-4" style="gap: 10px;">
+        <div class="d-flex flex-column flex-md-row justify-content-end gap-2 mb-4">
           <a class="btn btn-secondary" href="{% url 'system_settings' %}">إلغاء</a>
           <button type="submit" class="btn btn-primary">
-            <i class="material-icons align-middle ml-1">save</i>
+            <i class="material-icons align-middle ml-1" aria-hidden="true">save</i>
             حفظ التخصيصات
           </button>
         </div>
