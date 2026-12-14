@@ -5,38 +5,38 @@
 {% endblock title %}
 
 {% block content %}
-<div class="container-fluid" dir="rtl">
+<div class="container-fluid text-right" dir="rtl">
   <div class="card border-0 shadow-lg rounded-4 overflow-hidden" style="background: linear-gradient(135deg, rgba(15,118,110,0.04), rgba(59,130,246,0.04)); border: 1px solid rgba(148,163,184,0.18);">
     <div class="card-body p-0">
-      <div class="p-4 p-lg-5 border-bottom" style="background: linear-gradient(135deg, #0f172a 0%, #0f766e 100%); color: #fff;">
+      <div class="p-3 p-md-4 p-lg-5 border-bottom" style="background: linear-gradient(135deg, #0f172a 0%, #0f766e 100%); color: #ffffff;">
         <div class="d-flex justify-content-between align-items-center flex-wrap gap-3">
           <div>
-            <div class="d-inline-flex align-items-center gap-2 px-3 py-2 rounded-pill mb-3" style="background: rgba(255,255,255,0.12); backdrop-filter: blur(10px);">
-              <i class="material-icons" style="font-size: 18px;">verified_user</i>
+            <div class="d-inline-flex align-items-center gap-2 px-3 py-2 rounded-pill mb-3" style="background: rgba(255,255,255,0.14); color: #ffffff; backdrop-filter: blur(10px);">
+              <i class="material-icons" aria-hidden="true" style="font-size: 18px;">verified_user</i>
               <span class="small font-weight-bold">لوحة حالة الترخيص</span>
             </div>
-            <h3 class="mb-1 font-weight-bold">حالة ترخيص النظام</h3>
-            <p class="mb-0 text-white-50">مراجعة الحالة الحالية للتطبيق وتحديد ما إذا كان التفعيل ساريًا.</p>
+            <h3 class="mb-1 font-weight-bold text-white" style="color: #ffffff !important;">حالة ترخيص النظام</h3>
+            <p class="mb-0" style="color: #f1f5f9;">مراجعة الحالة الحالية للتطبيق وتحديد ما إذا كان التفعيل ساريًا.</p>
           </div>
 
           {% if license_valid %}
-            <span class="badge badge-success px-4 py-3 rounded-pill shadow-sm" style="font-size: 0.92rem; background: rgba(16,185,129,0.18); color: #d1fae5; border: 1px solid rgba(16,185,129,0.5);">
-              <i class="material-icons" style="font-size: 16px; vertical-align: middle; margin-left: 6px;">check_circle</i>
-              مرخص
+            <span class="badge badge-success d-inline-flex align-items-center gap-2 px-4 py-3 rounded-pill shadow-sm" style="font-size: 0.92rem; background: rgba(16,185,129,0.22); color: #ecfdf5; border: 1px solid rgba(16,185,129,0.6);">
+              <i class="material-icons" aria-hidden="true" style="font-size: 16px;">check_circle</i>
+              <span>مرخص</span>
             </span>
           {% else %}
-            <span class="badge badge-danger px-4 py-3 rounded-pill shadow-sm" style="font-size: 0.92rem; background: rgba(239,68,68,0.18); color: #fee2e2; border: 1px solid rgba(239,68,68,0.45);">
-              <i class="material-icons" style="font-size: 16px; vertical-align: middle; margin-left: 6px;">error</i>
-              غير مرخص
+            <span class="badge badge-danger d-inline-flex align-items-center gap-2 px-4 py-3 rounded-pill shadow-sm" style="font-size: 0.92rem; background: rgba(239,68,68,0.24); color: #fef2f2; border: 1px solid rgba(239,68,68,0.55);">
+              <i class="material-icons" aria-hidden="true" style="font-size: 16px;">error</i>
+              <span>غير مرخص</span>
             </span>
           {% endif %}
         </div>
       </div>
 
-      <div class="p-4 p-lg-5">
+      <div class="p-3 p-md-4 p-lg-5">
         {% if warning %}
           <div class="alert alert-warning alert-dismissible fade show mb-4" role="alert" style="border-radius: 18px;">
-            <button type="button" class="close" data-dismiss="alert" aria-label="Close">
+            <button type="button" class="close" data-dismiss="alert" aria-label="إغلاق">
               <span aria-hidden="true">&times;</span>
             </button>
             <strong>تنبيه:</strong> {{ warning_message }}
@@ -44,28 +44,28 @@
         {% endif %}
 
         <div class="row">
-          <div class="col-lg-6 mb-4">
+          <div class="col-12 col-lg-6 mb-4">
             <div class="card h-100 border-0 shadow-sm" style="background: rgba(248,250,252,0.92); border-radius: 20px;">
-              <div class="card-body p-4">
-                <div class="d-flex align-items-center justify-content-between mb-4">
+              <div class="card-body p-3 p-md-4">
+                <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-4">
                   <h5 class="font-weight-bold mb-0">بيانات النظام</h5>
-                  <span class="badge badge-light text-muted rounded-pill px-3 py-2">System</span>
+                  <span class="badge badge-light text-dark rounded-pill px-3 py-2 border">النظام</span>
                 </div>
 
                 <ul class="list-unstyled mb-0">
-                  <li class="d-flex justify-content-between align-items-center border-bottom py-3">
+                  <li class="d-flex flex-wrap justify-content-between align-items-center gap-2 border-bottom py-3">
                     <span class="text-muted">معرّف النظام</span>
-                    <strong class="text-dark text-left" style="font-size: 0.9rem;">{{ record.system_id|default:'غير متوفر' }}</strong>
+                    <strong class="text-dark" dir="ltr" style="font-size: 0.88rem; overflow-wrap: anywhere; word-break: break-word; min-width: 0; max-width: 100%;">{{ record.system_id|default:'غير متوفر' }}</strong>
                   </li>
-                  <li class="d-flex justify-content-between align-items-center border-bottom py-3">
+                  <li class="d-flex flex-wrap justify-content-between align-items-center gap-2 border-bottom py-3">
                     <span class="text-muted">اسم المؤسسة</span>
-                    <strong class="text-dark">{{ system_settings.organization_name|default:'غير محدد' }}</strong>
+                    <strong class="text-dark" style="overflow-wrap: anywhere; min-width: 0;">{{ system_settings.organization_name|default:'غير محدد' }}</strong>
                   </li>
-                  <li class="d-flex justify-content-between align-items-center border-bottom py-3">
+                  <li class="d-flex flex-wrap justify-content-between align-items-center gap-2 border-bottom py-3">
                     <span class="text-muted">النسخة</span>
-                    <strong class="text-dark">{{ system_version|default:'1.0' }}</strong>
+                    <strong class="text-dark" dir="ltr">{{ system_version|default:'1.0' }}</strong>
                   </li>
-                  <li class="d-flex justify-content-between align-items-center py-3">
+                  <li class="d-flex flex-wrap justify-content-between align-items-center gap-2 py-3">
                     <span class="text-muted">حالة التشغيل</span>
                     <strong class="{% if license_valid %}text-success{% else %}text-danger{% endif %}">{{ record.is_active|yesno:'نشط,غير نشط'|default:'غير معروف' }}</strong>
                   </li>
@@ -74,29 +74,29 @@
             </div>
           </div>
 
-          <div class="col-lg-6 mb-4">
+          <div class="col-12 col-lg-6 mb-4">
             <div class="card h-100 border-0 shadow-sm" style="background: rgba(255,255,255,0.92); border-radius: 20px;">
-              <div class="card-body p-4">
-                <div class="d-flex align-items-center justify-content-between mb-4">
+              <div class="card-body p-3 p-md-4">
+                <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-4">
                   <h5 class="font-weight-bold mb-0">بيانات الترخيص</h5>
-                  <span class="badge badge-light text-muted rounded-pill px-3 py-2">License</span>
+                  <span class="badge badge-light text-dark rounded-pill px-3 py-2 border">الترخيص</span>
                 </div>
 
                 {% if active_license %}
                   <ul class="list-unstyled mb-0">
-                    <li class="d-flex justify-content-between align-items-center border-bottom py-3">
+                    <li class="d-flex flex-wrap justify-content-between align-items-center gap-2 border-bottom py-3">
                       <span class="text-muted">نوع الترخيص</span>
                       <strong class="text-dark">{{ active_license.get_license_type_display }}</strong>
                     </li>
-                    <li class="d-flex justify-content-between align-items-center border-bottom py-3">
+                    <li class="d-flex flex-wrap justify-content-between align-items-center gap-2 border-bottom py-3">
                       <span class="text-muted">تاريخ التفعيل</span>
-                      <strong class="text-dark">{{ active_license.start_date|date:'Y-m-d H:i' }}</strong>
+                      <strong class="text-dark" dir="ltr">{{ active_license.start_date|date:'Y-m-d H:i' }}</strong>
                     </li>
-                    <li class="d-flex justify-content-between align-items-center border-bottom py-3">
+                    <li class="d-flex flex-wrap justify-content-between align-items-center gap-2 border-bottom py-3">
                       <span class="text-muted">تاريخ الانتهاء</span>
-                      <strong class="text-dark">{{ active_license.end_date|date:'Y-m-d H:i'|default:'غير محدد' }}</strong>
+                      <strong class="text-dark" dir="ltr">{{ active_license.end_date|date:'Y-m-d H:i'|default:'غير محدد' }}</strong>
                     </li>
-                    <li class="d-flex justify-content-between align-items-center py-3">
+                    <li class="d-flex flex-wrap justify-content-between align-items-center gap-2 py-3">
                       <span class="text-muted">الوقت المتبقي</span>
                       <strong class="{% if warning %}text-warning{% else %}text-success{% endif %}">{{ remaining_text }}</strong>
                     </li>
@@ -112,17 +112,17 @@
         </div>
 
         <div class="d-flex gap-2 flex-wrap mt-2">
-          <a href="{% url 'dashboard' %}" class="btn btn-primary btn-round px-4 py-2 shadow-sm">
-            <i class="material-icons" style="font-size: 18px; vertical-align: middle; margin-left: 6px;">dashboard</i>
-            العودة للوحة التحكم
+          <a href="{% url 'dashboard' %}" class="btn btn-primary btn-round d-inline-flex align-items-center gap-2 px-4 py-2 shadow-sm">
+            <i class="material-icons" aria-hidden="true" style="font-size: 18px;">dashboard</i>
+            <span>العودة للوحة التحكم</span>
           </a>
-          <a href="{% url 'licensing_request' %}" class="btn btn-outline-primary btn-round px-4 py-2">
-            <i class="material-icons" style="font-size: 18px; vertical-align: middle; margin-left: 6px;">request_quote</i>
-            طلب ترخيص جديد
+          <a href="{% url 'licensing_request' %}" class="btn btn-outline-primary btn-round d-inline-flex align-items-center gap-2 px-4 py-2">
+            <i class="material-icons" aria-hidden="true" style="font-size: 18px;">request_quote</i>
+            <span>طلب ترخيص جديد</span>
           </a>
-          <a href="{% url 'licensing_activate' %}" class="btn btn-outline-success btn-round px-4 py-2">
-            <i class="material-icons" style="font-size: 18px; vertical-align: middle; margin-left: 6px;">verified</i>
-            تفعيل ترخيص
+          <a href="{% url 'licensing_activate' %}" class="btn btn-outline-success btn-round d-inline-flex align-items-center gap-2 px-4 py-2">
+            <i class="material-icons" aria-hidden="true" style="font-size: 18px;">verified</i>
+            <span>تفعيل ترخيص</span>
           </a>
         </div>
       </div>
