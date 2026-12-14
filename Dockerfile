@@ -1,40 +1,42 @@
 # ====================================================
-# المرحلة الأولى: Builder (مرحلة التشفير)
+# Stage 1: Builder (PyArmor obfuscation)
 # ====================================================
 FROM python:3.12-slim AS builder
 
 WORKDIR /app
 
-# تثبيت PyArmor داخل بيئة البناء
 RUN pip install --no-cache-dir pyarmor
 
-# نسخ كافة ملفات المشروع إلى المجلد العملي
 COPY . /app
 
-# تشفير كافة تطبيقات وملفات Python وتصدير الناتج المشفر لمجلد dist
-RUN pyarmor gen -r -O dist licensing  Servicing
+RUN pyarmor gen -r -O dist licensing Servicing
 
 # ====================================================
-# المرحلة الثانية: Production (البيئة النهائية)
+# Stage 2: Production runtime (non-root)
 # ====================================================
 FROM python:3.12-slim
 
-ENV PYTHONDONTWRITEBYTECODE=1
-ENV PYTHONUNBUFFERED=1
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
 
 WORKDIR /app
 
-# نسخ وتثبيت المكتبات
+RUN groupadd --system appuser && \
+    useradd --system --gid appuser --create-home --home-dir /home/appuser appuser
+
 COPY requirements.txt .
 RUN pip install --upgrade pip && \
     pip install --no-cache-dir -r requirements.txt
 
-# 1. نسخ كافة ملفات المشروع أولاً (لتضمين التطبيقات غير المشفرة)
 COPY . /app
-
-# 2. دمج ونقل كل مخرجات التشفير من dist فوق مجلد /app
 COPY --from=builder /app/dist/ /app/
+
+RUN mkdir -p /app/.secure /app/backups /app/staticfiles /app/media && \
+    chown -R appuser:appuser /app && \
+    chmod 700 /app/.secure /app/backups
+
+USER appuser
 
 EXPOSE 8000
 
-CMD ["gunicorn", "--bind", "0.0.0.0:8000", "Servicing.wsgi:application"]
+CMD ["gunicorn", "Servicing.wsgi:application", "--bind", "0.0.0.0:8000", "--workers", "4", "--worker-class", "gthread", "--threads", "4", "--max-requests", "1000", "--max-requests-jitter", "100", "--timeout", "60", "--keep-alive", "5", "--preload"]

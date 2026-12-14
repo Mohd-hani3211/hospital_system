@@ -1,13 +1,17 @@
 import base64
+import contextlib
+import fcntl
 import hashlib
 import json
 import os
 import platform
 import socket
+import tempfile
+import threading
 import uuid
 from datetime import datetime, timedelta, timezone as dt_timezone
 from pathlib import Path
-from typing import Any, Dict, Iterable
+from typing import Any, Dict, Iterable, Iterator
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes, serialization
@@ -24,10 +28,75 @@ def _secure_directory(path: Path) -> None:
     os.chmod(path, 0o700)
 
 
+_CLOCK_LOCKS_GUARD = threading.Lock()
+_CLOCK_THREAD_LOCKS: Dict[Path, threading.RLock] = {}
+_CLOCK_LOCK_STATE: Dict[Path, list[Any]] = {}
+
+
 def _safe_write_bytes(path: Path, payload: bytes, mode: int) -> None:
-    with open(path, 'wb') as handle:
-        handle.write(payload)
-    os.chmod(path, mode)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(
+        dir=str(path.parent),
+        prefix=f'.{path.name}.',
+        suffix='.tmp',
+    )
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, 'wb') as handle:
+            handle.write(payload)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.chmod(tmp_path, mode)
+        os.replace(tmp_path, path)
+    except Exception:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+
+@contextlib.contextmanager
+def _clock_state_lock(clock_path: Path) -> Iterator[None]:
+    """Acquire a re-entrant thread lock and cross-process advisory flock for clock state."""
+    lock_path = clock_path.parent / f'{clock_path.name}.lock'
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+
+    with _CLOCK_LOCKS_GUARD:
+        rlock = _CLOCK_THREAD_LOCKS.setdefault(lock_path, threading.RLock())
+
+    rlock.acquire()
+    try:
+        state = _CLOCK_LOCK_STATE.get(lock_path)
+        if state is None:
+            lock_fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+            try:
+                os.chmod(lock_path, 0o600)
+            except OSError:
+                pass
+            try:
+                fcntl.flock(lock_fd, fcntl.LOCK_EX)
+            except Exception:
+                os.close(lock_fd)
+                raise
+            _CLOCK_LOCK_STATE[lock_path] = [lock_fd, 1]
+        else:
+            state[1] += 1
+
+        try:
+            yield
+        finally:
+            state = _CLOCK_LOCK_STATE[lock_path]
+            state[1] -= 1
+            if state[1] == 0:
+                lock_fd = state[0]
+                del _CLOCK_LOCK_STATE[lock_path]
+                try:
+                    fcntl.flock(lock_fd, fcntl.LOCK_UN)
+                finally:
+                    os.close(lock_fd)
+    finally:
+        rlock.release()
 
 
 def _read_text_candidates(candidates: Iterable[str]) -> str:
@@ -173,8 +242,9 @@ def write_system_clock_state(system_id: str, fingerprint: str, last_seen: dateti
     }
     payload['signature'] = _sign_payload(payload, paths['private_key_path'].read_bytes())
     clock_path = get_clock_state_path(system_id, fingerprint)
-    clock_path.write_text(json.dumps(payload, ensure_ascii=False, sort_keys=True, indent=2), encoding='utf-8')
-    os.chmod(clock_path, 0o600)
+    serialized = json.dumps(payload, ensure_ascii=False, sort_keys=True, indent=2).encode('utf-8')
+    with _clock_state_lock(clock_path):
+        _safe_write_bytes(clock_path, serialized, 0o600)
     return payload
 
 
@@ -182,35 +252,36 @@ def validate_system_clock_state(system_id: str, fingerprint: str, *, now: dateti
     current_time = (now or datetime.now(dt_timezone.utc)).astimezone(dt_timezone.utc)
     clock_path = get_clock_state_path(system_id, fingerprint)
 
-    if not clock_path.exists():
+    with _clock_state_lock(clock_path):
+        if not clock_path.exists():
+            write_system_clock_state(system_id, fingerprint, current_time)
+            return True
+
+        try:
+            state = json.loads(clock_path.read_text(encoding='utf-8'))
+        except (TypeError, ValueError, OSError):
+            raise SecurityLicenseException('System clock integrity state is corrupted.')
+
+        if state.get('system_id') != str(system_id) or state.get('fingerprint') != str(fingerprint):
+            raise SecurityLicenseException('System clock integrity check failed: device identity mismatch.')
+
+        signature = state.get('signature')
+        if not signature:
+            raise SecurityLicenseException('System clock integrity state is missing a valid signature.')
+
+        public_key_bytes = get_secure_storage_paths()['public_key_path'].read_bytes()
+        payload_for_verification = {key: value for key, value in state.items() if key != 'signature'}
+        _verify_signed_payload(payload_for_verification, signature, public_key_bytes)
+
+        last_seen = datetime.fromisoformat(state['last_seen_utc']).astimezone(dt_timezone.utc)
+        delta_seconds = abs((current_time - last_seen).total_seconds())
+        if delta_seconds > max_skew_seconds:
+            raise SecurityLicenseException(
+                'System time tampering detected. The system clock changed beyond the offline safety limit and the license has been suspended.'
+            )
+
         write_system_clock_state(system_id, fingerprint, current_time)
         return True
-
-    try:
-        state = json.loads(clock_path.read_text(encoding='utf-8'))
-    except (TypeError, ValueError, OSError):
-        raise SecurityLicenseException('System clock integrity state is corrupted.')
-
-    if state.get('system_id') != str(system_id) or state.get('fingerprint') != str(fingerprint):
-        raise SecurityLicenseException('System clock integrity check failed: device identity mismatch.')
-
-    signature = state.get('signature')
-    if not signature:
-        raise SecurityLicenseException('System clock integrity state is missing a valid signature.')
-
-    public_key_bytes = get_secure_storage_paths()['public_key_path'].read_bytes()
-    payload_for_verification = {key: value for key, value in state.items() if key != 'signature'}
-    _verify_signed_payload(payload_for_verification, signature, public_key_bytes)
-
-    last_seen = datetime.fromisoformat(state['last_seen_utc']).astimezone(dt_timezone.utc)
-    delta_seconds = abs((current_time - last_seen).total_seconds())
-    if delta_seconds > max_skew_seconds:
-        raise SecurityLicenseException(
-            'System time tampering detected. The system clock changed beyond the offline safety limit and the license has been suspended.'
-        )
-
-    write_system_clock_state(system_id, fingerprint, current_time)
-    return True
 
 
 def generate_encryption_keypair(force: bool = False) -> Dict[str, Any]:

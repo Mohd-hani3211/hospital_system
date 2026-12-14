@@ -583,3 +583,84 @@ class InitSystemCommandTests(TestCase):
                 assert fail_resp.status_code == 200
                 assert 'upload_error' in fail_resp.context
                 assert any('License activation rejected' in msg for msg in captured_logs.output)
+
+    def test_atomic_clock_state_writes_survive_concurrent_access(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from licensing.system_init import (
+            get_clock_state_path,
+            validate_system_clock_state,
+            write_system_clock_state,
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir, patch.dict(os.environ, {'SERVICING_KEY_DIR': tmpdir}):
+            system_id = str(uuid.uuid4())
+            fingerprint = build_server_fingerprint(system_id=system_id)['sha256_fingerprint']
+            generate_encryption_keypair(force=True)
+            write_system_clock_state(system_id, fingerprint)
+
+            def worker(_):
+                return validate_system_clock_state(system_id, fingerprint)
+
+            with ThreadPoolExecutor(max_workers=8) as pool:
+                results = list(pool.map(worker, range(24)))
+
+            assert all(results)
+            clock_path = get_clock_state_path(system_id, fingerprint)
+            assert clock_path.exists()
+            assert (clock_path.stat().st_mode & 0o777) == 0o600
+            tmp_files = [p for p in Path(tmpdir).iterdir() if p.name.endswith('.tmp')]
+            assert tmp_files == []
+            parsed = json.loads(clock_path.read_text(encoding='utf-8'))
+            assert parsed['system_id'] == system_id
+            assert 'signature' in parsed
+
+    def test_validate_license_state_rejects_promptly_after_expiration(self):
+        from django.utils import timezone as dj_timezone
+        from licensing.middleware import LICENSE_EXPIRES_CACHE_KEY, validate_license_state
+
+        with tempfile.TemporaryDirectory() as tmpdir, patch.dict(os.environ, {'SERVICING_KEY_DIR': tmpdir}):
+            system_id = str(uuid.uuid4())
+            keys = generate_encryption_keypair(force=True)
+            fingerprint = build_server_fingerprint(system_id=system_id)['sha256_fingerprint']
+            signature = sign_system_payload(system_id, fingerprint, keys['private_key'])
+            SystemIntegrity.objects.create(
+                system_id=system_id,
+                fingerprint=fingerprint,
+                signature=signature,
+                public_key=keys['public_key'].decode('utf-8'),
+                hardware_identity={},
+                is_active=True,
+            )
+
+            base_now = datetime(2026, 12, 15, 1, 0, 0, tzinfo=timezone.utc)
+            license_obj = ActiveLicense.objects.create(
+                system_id=system_id,
+                hwid_hash=fingerprint,
+                license_type='trial',
+                start_date=base_now - timedelta(days=1),
+                end_date=base_now + timedelta(seconds=5),
+                is_active=True,
+            )
+
+            cache.delete('licensing:system_status:valid')
+            cache.delete(LICENSE_EXPIRES_CACHE_KEY)
+
+            with (
+                patch.object(dj_timezone, 'now', return_value=base_now),
+                patch('licensing.middleware.validate_system_clock_state', return_value=True),
+            ):
+                assert validate_license_state() is True
+                assert cache.get('licensing:system_status:valid') is True
+                assert cache.get(LICENSE_EXPIRES_CACHE_KEY) == license_obj.end_date.timestamp()
+
+            expired_now = base_now + timedelta(seconds=6)
+            with (
+                patch.object(dj_timezone, 'now', return_value=expired_now),
+                patch('licensing.middleware.validate_system_clock_state', return_value=True),
+            ):
+                assert validate_license_state() is False
+                assert cache.get('licensing:system_status:valid') is False
+                assert cache.get(LICENSE_EXPIRES_CACHE_KEY) is None
+
+            license_obj.refresh_from_db()
+            assert license_obj.is_active is False

@@ -28,14 +28,29 @@ EXEMPT_PATH_PREFIXES = (
 )
 
 
+LICENSE_EXPIRES_CACHE_KEY = 'licensing:system_status:expires_at'
+
+
 def _license_cache_key():
     return LICENSE_STATUS_CACHE_KEY
+
+
+def _license_expires_cache_key():
+    return LICENSE_EXPIRES_CACHE_KEY
 
 
 def validate_license_state():
     cached_value = cache.get(_license_cache_key())
     if cached_value is not None:
-        return bool(cached_value)
+        if bool(cached_value):
+            cached_expires_at = cache.get(_license_expires_cache_key())
+            if cached_expires_at is not None and timezone.now().timestamp() >= float(cached_expires_at):
+                cache.delete(_license_cache_key())
+                cache.delete(_license_expires_cache_key())
+            else:
+                return True
+        else:
+            return False
 
     try:
         record = get_active_system_integrity()
@@ -57,10 +72,18 @@ def validate_license_state():
         active_license = get_active_license(system_id=record.system_id, active_only=True)
         if active_license is None:
             raise SecurityLicenseException('No active license found.')
-        if active_license.end_date and timezone.now() >= active_license.end_date:
+        now = timezone.now()
+        if active_license.end_date and now >= active_license.end_date:
             raise SecurityLicenseException('License expired.')
 
-        cache.set(_license_cache_key(), True, timeout=LICENSE_STATUS_CACHE_TIMEOUT)
+        if active_license.end_date is not None:
+            seconds_until_expiry = (active_license.end_date - now).total_seconds()
+            cache_ttl = min(LICENSE_STATUS_CACHE_TIMEOUT, max(1, int(seconds_until_expiry)))
+            cache.set(_license_cache_key(), True, timeout=cache_ttl)
+            cache.set(_license_expires_cache_key(), active_license.end_date.timestamp(), timeout=cache_ttl)
+        else:
+            cache.delete(_license_expires_cache_key())
+            cache.set(_license_cache_key(), True, timeout=LICENSE_STATUS_CACHE_TIMEOUT)
         return True
     except (SecurityLicenseException, ValueError, TypeError):
         try:
@@ -69,6 +92,7 @@ def validate_license_state():
                 deactivate_system_licenses(system_id=record.system_id)
         except Exception:
             pass
+        cache.delete(_license_expires_cache_key())
         cache.set(_license_cache_key(), False, timeout=LICENSE_STATUS_CACHE_TIMEOUT)
         return False
 

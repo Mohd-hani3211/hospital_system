@@ -11,8 +11,10 @@ https://docs.djangoproject.com/en/4.2/ref/settings/
 """
 
 import os
+import sys
 from pathlib import Path
 import dj_database_url
+from django.core.exceptions import ImproperlyConfigured
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -23,12 +25,23 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 
 DJANGO_ENV = os.environ.get('DJANGO_ENV', 'development').lower()
 IS_PRODUCTION = DJANGO_ENV == 'production'
+RUNNING_TESTS = len(sys.argv) > 1 and sys.argv[1] == 'test'
+
+_DEFAULT_INSECURE_SECRET_KEY = 'django-insecure-6ei!z!&!zanp#8ig3jae$($3(ngcr-uw^h11o^(119^84^1hl3'
 
 # SECURITY WARNING: keep the secret key used in production secret.
 SECRET_KEY = os.environ.get(
     'DJANGO_SECRET_KEY',
-    'django-insecure-6ei!z!&!zanp#8ig3jae$($3(ngcr-uw^h11o^(119^84^1hl3',
+    _DEFAULT_INSECURE_SECRET_KEY,
 )
+if IS_PRODUCTION and not RUNNING_TESTS and (
+    not SECRET_KEY
+    or SECRET_KEY == _DEFAULT_INSECURE_SECRET_KEY
+    or SECRET_KEY.startswith('django-insecure-')
+):
+    raise ImproperlyConfigured(
+        'DJANGO_SECRET_KEY must be set to a strong, non-default value when DJANGO_ENV=production.'
+    )
 
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = not IS_PRODUCTION
@@ -59,6 +72,7 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
+    'whitenoise.middleware.WhiteNoiseMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
@@ -66,7 +80,6 @@ MIDDLEWARE = [
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
     'licensing.middleware.LicenseCheckMiddleware',
-    "whitenoise.middleware.WhiteNoiseMiddleware",
 ]
 
 ROOT_URLCONF = 'Servicing.urls'
@@ -102,6 +115,7 @@ if DATABASE_URL:
         "default": dj_database_url.config(
             default=DATABASE_URL,
             conn_max_age=600,
+            conn_health_checks=True,
             ssl_require=False,
         )
     }
@@ -110,6 +124,26 @@ else:
         "default": {
             "ENGINE": "django.db.backends.sqlite3",
             "NAME": BASE_DIR / "db.sqlite3",
+        }
+    }
+
+DATABASES["default"]["CONN_HEALTH_CHECKS"] = True
+
+REDIS_URL = os.environ.get("REDIS_URL", "").strip()
+if REDIS_URL:
+    CACHES = {
+        "default": {
+            "BACKEND": "django.core.cache.backends.redis.RedisCache",
+            "LOCATION": REDIS_URL,
+        }
+    }
+    SESSION_ENGINE = "django.contrib.sessions.backends.cached_db"
+    SESSION_CACHE_ALIAS = "default"
+else:
+    CACHES = {
+        "default": {
+            "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+            "LOCATION": "servicing-local-cache",
         }
     }
 
@@ -158,6 +192,19 @@ STATICFILES_DIRS = [
 
 STATIC_ROOT = os.path.join(BASE_DIR, 'staticfiles')
 MEDIA_ROOT = BASE_DIR / 'media'
+
+STORAGES = {
+    'default': {
+        'BACKEND': 'django.core.files.storage.FileSystemStorage',
+    },
+    'staticfiles': {
+        'BACKEND': (
+            'whitenoise.storage.CompressedManifestStaticFilesStorage'
+            if IS_PRODUCTION and not RUNNING_TESTS
+            else 'django.contrib.staticfiles.storage.StaticFilesStorage'
+        ),
+    },
+}
 
 BACKUP_ROOT = BASE_DIR / 'backups'
 # 32-byte (256-bit) base64 or 64-char hex key for AES-256-GCM encrypted backups
@@ -221,8 +268,49 @@ X_FRAME_OPTIONS = 'DENY'
 # session age settings
 
 SESSION_COOKIE_AGE = 15 * 60  # 15 minutes in seconds
-SESSION_SAVE_EVERY_REQUEST = True
+SESSION_SAVE_EVERY_REQUEST = False
 SESSION_EXPIRE_AT_BROWSER_CLOSE = True
+
+LOG_LEVEL = os.environ.get('DJANGO_LOG_LEVEL', 'INFO' if IS_PRODUCTION else 'WARNING').upper()
+LOGGING = {
+    'version': 1,
+    'disable_existing_loggers': False,
+    'formatters': {
+        'standard': {
+            'format': '%(asctime)s [%(levelname)s] %(name)s (pid=%(process)d): %(message)s',
+        },
+    },
+    'handlers': {
+        'console': {
+            'class': 'logging.StreamHandler',
+            'formatter': 'standard',
+        },
+    },
+    'root': {
+        'handlers': ['console'],
+        'level': LOG_LEVEL,
+    },
+    'loggers': {
+        'django': {
+            'handlers': ['console'],
+            'level': os.environ.get(
+                'DJANGO_FRAMEWORK_LOG_LEVEL',
+                'INFO' if IS_PRODUCTION else 'WARNING',
+            ).upper(),
+            'propagate': False,
+        },
+        'django.request': {
+            'handlers': ['console'],
+            'level': 'WARNING',
+            'propagate': False,
+        },
+        'licensing': {
+            'handlers': ['console'],
+            'level': 'INFO',
+            'propagate': False,
+        },
+    },
+}
 
 from django.contrib.messages import constants as messages
 
