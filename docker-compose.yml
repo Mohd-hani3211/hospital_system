@@ -68,7 +68,7 @@ services:
 
   web:
     build: .
-    image: servicing-web:v1.0
+    image: servicing-web:v1.1
     container_name: django_web
     restart: always
     command: >

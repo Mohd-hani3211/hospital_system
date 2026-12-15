@@ -199,7 +199,7 @@ STORAGES = {
     },
     'staticfiles': {
         'BACKEND': (
-            'whitenoise.storage.CompressedManifestStaticFilesStorage'
+            'whitenoise.storage.CompressedStaticFilesStorage'
             if IS_PRODUCTION and not RUNNING_TESTS
             else 'django.contrib.staticfiles.storage.StaticFilesStorage'
         ),
