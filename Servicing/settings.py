@@ -209,6 +209,8 @@ STORAGES = {
 BACKUP_ROOT = BASE_DIR / 'backups'
 # 32-byte (256-bit) base64 or 64-char hex key for AES-256-GCM encrypted backups
 BACKUP_ENCRYPTION_KEY = os.environ.get('BACKUP_ENCRYPTION_KEY', '').strip()
+BACKUP_RETENTION_COUNT = int(os.environ.get('BACKUP_RETENTION_COUNT', '20'))
+USE_NGINX_X_ACCEL_REDIRECT = os.environ.get('USE_NGINX_X_ACCEL_REDIRECT', 'false').strip().lower() == 'true'
 SYSTEM_VERSION = os.environ.get('SYSTEM_VERSION', '1.0')
 
 DEVELOPER_PUBLIC_KEY = os.environ.get('DEVELOPER_PUBLIC_KEY', '').replace('\\n', '\n')

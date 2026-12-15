@@ -31,14 +31,13 @@ from .backup_service import (
     BackupFile,
     apply_staged_backup,
     create_database_backup,
-    decrypt_backup_bytes,
+    decrypt_and_stage_backup,
     delete_backup_file,
     format_size,
     get_backup_path,
     get_backup_root,
     is_valid_backup_filename,
     list_backups,
-    validate_and_stage_backup_payload,
 )
 from .forms import APPROVAL_FORM_WORKFLOWS
 from .models import (
@@ -1087,6 +1086,62 @@ def remove_last_approval_level(*, workflow_type: str) -> int:
     return removed_order
 
 
+MAX_LOGO_FILE_SIZE_BYTES = 2 * 1024 * 1024
+MAX_LOGO_DIMENSION_PX = 4096
+MAX_LOGO_PIXELS = 16_777_216
+ALLOWED_LOGO_FORMATS = {'PNG', 'JPEG', 'WEBP'}
+
+
+def _validate_system_logo(logo_file: Any) -> None:
+    """Validate uploaded system logo size, format, dimensions, and image integrity."""
+    from PIL import Image, UnidentifiedImageError
+
+    file_size = getattr(logo_file, 'size', None)
+    if file_size is not None and file_size > MAX_LOGO_FILE_SIZE_BYTES:
+        raise ValidationError({'logo': "حجم ملف الشعار يجب ألا يتجاوز 2 ميجابايت."})
+
+    try:
+        if hasattr(logo_file, 'seek'):
+            logo_file.seek(0)
+        if file_size is None and hasattr(logo_file, 'read'):
+            data = logo_file.read()
+            if len(data) > MAX_LOGO_FILE_SIZE_BYTES:
+                raise ValidationError({'logo': "حجم ملف الشعار يجب ألا يتجاوز 2 ميجابايت."})
+            if hasattr(logo_file, 'seek'):
+                logo_file.seek(0)
+
+        with Image.open(logo_file) as img:
+            image_format = (img.format or '').upper()
+            width, height = img.size
+            img.verify()
+    except ValidationError:
+        raise
+    except (UnidentifiedImageError, Image.DecompressionBombError, OSError, ValueError) as exc:
+        raise ValidationError({'logo': "ملف الشعار غير صالح. يرجى رفع صورة سليمة بصيغة PNG أو JPEG أو WEBP."}) from exc
+    finally:
+        if hasattr(logo_file, 'seek'):
+            try:
+                logo_file.seek(0)
+            except Exception:
+                pass
+
+    if image_format not in ALLOWED_LOGO_FORMATS:
+        raise ValidationError({'logo': "صيغة الشعار غير مدعومة. الصيغ المسموح بها: PNG، JPEG، WEBP."})
+    if width <= 0 or height <= 0 or width > MAX_LOGO_DIMENSION_PX or height > MAX_LOGO_DIMENSION_PX or (width * height) > MAX_LOGO_PIXELS:
+        raise ValidationError({'logo': "أبعاد صورة الشعار تتجاوز الحد المسموح (4096×4096 بكسل)."})
+
+
+def _schedule_logo_deletion(*, storage: Any, file_name: str) -> None:
+    if not storage or not file_name:
+        return
+
+    def _delete_orphaned_logo() -> None:
+        if storage.exists(file_name):
+            storage.delete(file_name)
+
+    transaction.on_commit(_delete_orphaned_logo)
+
+
 @transaction.atomic
 def system_settings_update(
     *,
@@ -1105,11 +1160,23 @@ def system_settings_update(
     """Update the singleton SystemSettings record after validation and record an audit log."""
     target = settings_obj or SystemSettings.get_solo()
     old_data = serialize_instance(target)
+    old_logo_name = target.logo.name if target.logo else ''
+    old_logo_storage = target.logo.storage if target.logo else None
 
     target.system_name = system_name
     target.organization_name = organization_name
     if logo is not _UNSET:
-        target.logo = None if logo is False else logo
+        if logo in (None, False, ''):
+            target.logo = None
+        else:
+            is_unchanged_committed = bool(
+                getattr(logo, '_committed', False)
+                and getattr(logo, 'name', '')
+                and getattr(logo, 'name', '') == old_logo_name
+            )
+            if not is_unchanged_committed:
+                _validate_system_logo(logo)
+            target.logo = logo
     target.phone = phone
     target.email = email
     target.address = address
@@ -1117,6 +1184,10 @@ def system_settings_update(
     target.maintenance_policy_notes = maintenance_policy_notes
     target.full_clean()
     target.save()
+
+    new_logo_name = target.logo.name if target.logo else ''
+    if old_logo_name and old_logo_name != new_logo_name:
+        _schedule_logo_deletion(storage=old_logo_storage, file_name=old_logo_name)
 
     record_audit_log(
         user=actor,
@@ -1321,11 +1392,9 @@ def backup_restore(
     staged_path: Path | None = None
     safety_backup_name: str | None = None
     try:
-        encrypted_bytes = backup_path.read_bytes()
-        plaintext = decrypt_backup_bytes(encrypted_bytes=encrypted_bytes)
-        payload_kind, staged_path = validate_and_stage_backup_payload(plaintext=plaintext)
+        payload_kind, staged_path = decrypt_and_stage_backup(backup_path=backup_path)
 
-        safety_path = create_database_backup()
+        safety_path = create_database_backup(protected_paths=(backup_path,))
         safety_backup_name = safety_path.name
 
         apply_staged_backup(payload_kind=payload_kind, staged_path=staged_path)

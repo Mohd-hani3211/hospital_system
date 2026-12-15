@@ -1,4 +1,6 @@
+from django.conf import settings
 from django.contrib.auth.models import User
+from django.db import connection, transaction
 from django.db.models import Q
 from django.urls import reverse
 
@@ -92,13 +94,70 @@ def create_notification(
     )
 
 
-def notify_users(users, title, message, notification_type='general', **kwargs):
-    notifications = []
-    for user in users:
-        notification = create_notification(user, title, message, notification_type, **kwargs)
-        if notification:
-            notifications.append(notification)
-    return notifications
+def notify_users(
+    users,
+    title,
+    message,
+    notification_type='general',
+    maintenance_request=None,
+    spare_part_request=None,
+    complete_report=None,
+    url=None,
+    deduplicate=True,
+):
+    unique_users = []
+    seen_ids = set()
+    for user in users or ():
+        user_id = getattr(user, 'pk', None)
+        if not user_id or user_id in seen_ids:
+            continue
+        seen_ids.add(user_id)
+        unique_users.append(user)
+
+    if not unique_users:
+        return []
+
+    resolved_url = url or _default_url(maintenance_request, spare_part_request, complete_report)
+    user_ids = [user.pk for user in unique_users]
+
+    def _dispatch_notifications():
+        if deduplicate:
+            existing_recipient_ids = set(
+                Notification.objects.filter(
+                    recipient_id__in=user_ids,
+                    notification_type=notification_type,
+                    related_maintenance_request=maintenance_request,
+                    related_spare_part_request=spare_part_request,
+                    related_complete_report=complete_report,
+                    is_read=False,
+                ).values_list('recipient_id', flat=True)
+            )
+            recipients_to_notify = [user for user in unique_users if user.pk not in existing_recipient_ids]
+        else:
+            recipients_to_notify = unique_users
+
+        if not recipients_to_notify:
+            return []
+
+        notifications = [
+            Notification(
+                recipient=user,
+                title=title,
+                message=message,
+                notification_type=notification_type,
+                related_maintenance_request=maintenance_request,
+                related_spare_part_request=spare_part_request,
+                related_complete_report=complete_report,
+                url=resolved_url,
+            )
+            for user in recipients_to_notify
+        ]
+        return Notification.objects.bulk_create(notifications)
+
+    if connection.in_atomic_block and not getattr(settings, 'RUNNING_TESTS', False):
+        transaction.on_commit(_dispatch_notifications)
+        return []
+    return _dispatch_notifications()
 
 
 def _user_display_name(user):

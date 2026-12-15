@@ -555,6 +555,44 @@ class AccountsSelectorsTests(AccountsTestMixin, TestCase):
             self.assertEqual(selectors.get_backup_file_path(filename=backup_path.name), backup_path.resolve())
             self.assertIsNone(selectors.get_backup_file_path(filename='../evil.json'))
 
+    def test_global_search_results_caps_schema_and_permissions(self):
+        for index in range(1, 8):
+            MaintenanceRequest.objects.create(
+                description=f'VentilatorCapTest {index}',
+                requester=self.manager_user,
+                department=self.department,
+                required_specialty=self.specialty,
+                assigned_technician=self.engineer_profile,
+            )
+            self.create_employee(
+                f'vent_emp_{index}',
+                first_name=f'VentilatorCapTest{index}',
+                job_title=self.engineer_job,
+                specialty=self.specialty,
+                phone_number=f'78800000{index}',
+                employee_id=f'VENT-{index}',
+            )
+            self.create_job_permission(f'VentilatorCapRole {index}')
+
+        self.assertEqual(selectors.global_search_results(user=self.admin_user, query=' '), [])
+        self.assertEqual(selectors.global_search_results(user=self.admin_user, query='V'), [])
+
+        results = selectors.global_search_results(user=self.admin_user, query='VentilatorCap')
+        self.assertEqual(len(results), selectors.GLOBAL_SEARCH_TOTAL_LIMIT)
+        maint_count = sum(1 for item in results if item['type'] == 'طلب صيانة')
+        emp_count = sum(1 for item in results if item['type'] == 'موظف')
+        self.assertLessEqual(maint_count, selectors.GLOBAL_SEARCH_TYPE_LIMIT)
+        self.assertLessEqual(emp_count, selectors.GLOBAL_SEARCH_TYPE_LIMIT)
+        for item in results:
+            self.assertEqual(set(item.keys()), {'type', 'title', 'description', 'url'})
+            self.assertTrue(item['type'])
+            self.assertTrue(item['title'])
+            self.assertTrue(item['url'].startswith('/'))
+
+        restricted_results = selectors.global_search_results(user=self.engineer_user, query='VentilatorCap')
+        self.assertTrue(all(item['type'] == 'طلب صيانة' for item in restricted_results))
+        self.assertFalse(any(item['type'] in {'موظف', 'مسمى وظيفي', 'قسم', 'مبنى', 'طابق'} for item in restricted_results))
+
     def test_permission_memoization_and_cache_invalidation(self):
         fresh_user = User.objects.select_related(
             'profile',
@@ -1045,6 +1083,93 @@ class AccountsServicesTests(AccountsTestMixin, TestCase):
         services.employee_toggle_active(employee=emp, actor=self.admin_user)
         self.assertFalse(hasattr(emp, '_effective_permissions_cache'))
 
+    def test_system_settings_logo_validation_and_orphan_cleanup(self):
+        import io
+        from PIL import Image
+
+        def make_image_upload(filename: str, fmt: str, size=(64, 64), color='navy') -> SimpleUploadedFile:
+            buf = io.BytesIO()
+            Image.new('RGB', size, color=color).save(buf, format=fmt)
+            content_type = f'image/{fmt.lower()}'
+            return SimpleUploadedFile(filename, buf.getvalue(), content_type=content_type)
+
+        with tempfile.TemporaryDirectory() as media_dir, override_settings(MEDIA_ROOT=media_dir):
+            # 1. Invalid image content rejected
+            bad_file = SimpleUploadedFile('evil.png', b'not-a-valid-png', content_type='image/png')
+            with self.assertRaises(ValidationError) as exc_ctx:
+                services.system_settings_update(
+                    system_name='HMMS',
+                    logo=bad_file,
+                    actor=self.admin_user,
+                )
+            self.assertIn('logo', exc_ctx.exception.message_dict)
+
+            # 2. Unsupported format (GIF) rejected
+            gif_file = make_image_upload('logo.gif', 'GIF')
+            with self.assertRaises(ValidationError) as exc_ctx:
+                services.system_settings_update(
+                    system_name='HMMS',
+                    logo=gif_file,
+                    actor=self.admin_user,
+                )
+            self.assertIn('logo', exc_ctx.exception.message_dict)
+
+            # 3. Oversized (> 2 MB) rejected
+            oversized = SimpleUploadedFile('big.png', b'\x89PNG\r\n\x1a\n' + (b'0' * (2 * 1024 * 1024 + 10)), content_type='image/png')
+            with self.assertRaises(ValidationError) as exc_ctx:
+                services.system_settings_update(
+                    system_name='HMMS',
+                    logo=oversized,
+                    actor=self.admin_user,
+                )
+            self.assertIn('logo', exc_ctx.exception.message_dict)
+
+            # 4. Excessive pixel dimensions (> 4096) rejected
+            huge_dim = make_image_upload('huge.png', 'PNG', size=(4100, 100))
+            with self.assertRaises(ValidationError) as exc_ctx:
+                services.system_settings_update(
+                    system_name='HMMS',
+                    logo=huge_dim,
+                    actor=self.admin_user,
+                )
+            self.assertIn('logo', exc_ctx.exception.message_dict)
+
+            # 5. Valid upload saved cleanly
+            with self.captureOnCommitCallbacks(execute=True):
+                settings_obj = services.system_settings_update(
+                    system_name='HMMS',
+                    logo=make_image_upload('logo_v1.png', 'PNG', color='blue'),
+                    actor=self.admin_user,
+                )
+            logo_v1_name = settings_obj.logo.name
+            logo_v1_path = Path(media_dir) / logo_v1_name
+            self.assertTrue(logo_v1_path.exists())
+
+            # 6. Replacement deletes previous file on commit
+            with self.captureOnCommitCallbacks(execute=True):
+                settings_obj = services.system_settings_update(
+                    settings_obj=settings_obj,
+                    system_name='HMMS',
+                    logo=make_image_upload('logo_v2.webp', 'WEBP', color='green'),
+                    actor=self.admin_user,
+                )
+            logo_v2_name = settings_obj.logo.name
+            logo_v2_path = Path(media_dir) / logo_v2_name
+            self.assertNotEqual(logo_v1_name, logo_v2_name)
+            self.assertFalse(logo_v1_path.exists())
+            self.assertTrue(logo_v2_path.exists())
+
+            # 7. Clearing logo deletes old file on commit
+            with self.captureOnCommitCallbacks(execute=True):
+                settings_obj = services.system_settings_update(
+                    settings_obj=settings_obj,
+                    system_name='HMMS',
+                    logo=False,
+                    actor=self.admin_user,
+                )
+            self.assertFalse(bool(settings_obj.logo))
+            self.assertFalse(logo_v2_path.exists())
+
 
 class AccountsViewsTests(AccountsTestMixin, TestCase):
     def setUp(self):
@@ -1315,6 +1440,14 @@ class AccountsViewsTests(AccountsTestMixin, TestCase):
             self.assertEqual(dl_resp.status_code, 200)
             dl_resp.close()
 
+            with override_settings(USE_NGINX_X_ACCEL_REDIRECT=True):
+                accel_resp = self.client.get(reverse('download_backup', args=[filename]))
+                self.assertEqual(accel_resp.status_code, 200)
+                self.assertEqual(accel_resp.content, b'')
+                self.assertEqual(accel_resp['X-Accel-Redirect'], f'/protected_backups/{filename}')
+                self.assertEqual(accel_resp['Content-Disposition'], f'attachment; filename="{filename}"')
+                self.assertEqual(accel_resp['Content-Type'], 'application/octet-stream')
+
             self.assertEqual(self.client.get(reverse('download_backup', args=['nonexistent.json'])).status_code, 404)
 
             del_resp = self.client.post(reverse('delete_backup', args=[filename]))
@@ -1435,7 +1568,7 @@ class EncryptedBackupAndRestoreTests(AccountsTestMixin, TestCase):
                 backup_path = services.backup_create(actor=self.backup_operator)
                 raw = backup_path.read_bytes()
                 self.assertTrue(backup_path.name.endswith('.json.enc'))
-                self.assertTrue(raw.startswith(b'HMMSBK01'))
+                self.assertTrue(raw.startswith(b'HMMSBK02'))
                 self.assertNotIn(b'BeforeBackupSpecialty', raw)
                 self.assertNotIn(b'"model":', raw)
 
@@ -1593,3 +1726,163 @@ class EncryptedBackupAndRestoreTests(AccountsTestMixin, TestCase):
             self.assertIsNotNone(success_log)
             self.assertEqual(success_log.new_data['filename'], backup_filename)
             self.assertTrue(success_log.new_data.get('safety_backup', '').endswith('.json.enc'))
+
+    def test_chunked_v2_aead_reordering_truncation_and_legacy_v1_restore(self):
+        import io
+        import os
+        import struct
+        from django.core.management import call_command
+        from accounts.backup_service import (
+            BACKUP_MAGIC_HEADER_V2,
+            NONCE_SIZE,
+            decrypt_backup_file,
+            encrypt_backup_bytes,
+            encrypt_backup_file,
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir, override_settings(
+            BACKUP_ROOT=tmpdir,
+            BACKUP_ENCRYPTION_KEY=self.backup_key,
+        ):
+            src_path = Path(tmpdir) / 'multi_chunk.bin'
+            enc_path = Path(tmpdir) / 'multi_chunk.enc'
+            dec_path = Path(tmpdir) / 'multi_chunk_out.bin'
+            payload = os.urandom(3500)
+            src_path.write_bytes(payload)
+
+            encrypt_backup_file(source_path=src_path, dest_path=enc_path, chunk_size=1024)
+            decrypt_backup_file(source_path=enc_path, dest_path=dec_path)
+            self.assertEqual(dec_path.read_bytes(), payload)
+
+            # Parse chunks to verify unique nonces and test reordering / truncation / trailing bytes
+            raw = enc_path.read_bytes()
+            self.assertTrue(raw.startswith(BACKUP_MAGIC_HEADER_V2))
+            offset = len(BACKUP_MAGIC_HEADER_V2) + 4
+            chunks = []
+            nonces = []
+            while offset < len(raw):
+                nonce = raw[offset + 1:offset + 1 + NONCE_SIZE]
+                (ct_len,) = struct.unpack('>I', raw[offset + 1 + NONCE_SIZE:offset + 1 + NONCE_SIZE + 4])
+                end = offset + 1 + NONCE_SIZE + 4 + ct_len
+                chunks.append(raw[offset:end])
+                nonces.append(nonce)
+                offset = end
+            self.assertEqual(len(chunks), 4)
+            self.assertEqual(len(set(nonces)), 4)
+
+            # Reordering chunk 0 and chunk 1 must fail AEAD check
+            reordered_path = Path(tmpdir) / 'reordered.enc'
+            reordered_path.write_bytes(raw[:12] + chunks[1] + chunks[0] + chunks[2] + chunks[3])
+            with self.assertRaises(ValidationError):
+                decrypt_backup_file(source_path=reordered_path, dest_path=dec_path)
+
+            # Truncating final chunk must fail
+            truncated_path = Path(tmpdir) / 'truncated.enc'
+            truncated_path.write_bytes(raw[:12] + chunks[0] + chunks[1] + chunks[2])
+            with self.assertRaises(ValidationError):
+                decrypt_backup_file(source_path=truncated_path, dest_path=dec_path)
+
+            # Trailing unauthenticated byte after final chunk must fail
+            trailing_path = Path(tmpdir) / 'trailing.enc'
+            trailing_path.write_bytes(raw + b'\x00')
+            with self.assertRaises(ValidationError):
+                decrypt_backup_file(source_path=trailing_path, dest_path=dec_path)
+
+            # Legacy HMMSBK01 encrypted backup can still be restored cleanly
+            dump_buf = io.StringIO()
+            call_command('dumpdata', '--natural-foreign', '--natural-primary', stdout=dump_buf)
+            legacy_v1_bytes = encrypt_backup_bytes(plaintext=dump_buf.getvalue().encode('utf-8'))
+            self.assertTrue(legacy_v1_bytes.startswith(b'HMMSBK01'))
+            legacy_path = Path(tmpdir) / 'backup_2026_12_10_010000.json.enc'
+            legacy_path.write_bytes(legacy_v1_bytes)
+
+            Specialty.objects.create(name='AfterLegacyV1', description='RemovedByV1Restore')
+            services.backup_restore(filename=legacy_path.name, actor=self.admin_user)
+            self.assertTrue(Specialty.objects.filter(name='BeforeBackupSpecialty').exists())
+            self.assertFalse(Specialty.objects.filter(name='AfterLegacyV1').exists())
+
+    def test_backup_retention_pruning_and_postgres_cli_streaming(self):
+        import os
+        import subprocess
+        from accounts import backup_service
+
+        with tempfile.TemporaryDirectory() as tmpdir, override_settings(
+            BACKUP_ROOT=tmpdir,
+            BACKUP_ENCRYPTION_KEY=self.backup_key,
+            BACKUP_RETENTION_COUNT=3,
+        ):
+            created_paths = []
+            for idx in range(5):
+                p = services.backup_create(actor=self.admin_user)
+                os.utime(p, (1_700_000_000 + idx * 10, 1_700_000_000 + idx * 10))
+                created_paths.append(p)
+
+            # Trigger one more creation to enforce retention on mtime-ordered files
+            newest = services.backup_create(actor=self.admin_user)
+            os.utime(newest, (1_700_000_100, 1_700_000_100))
+            backup_service.prune_old_backups()
+            remaining = {b.filename for b in selectors.get_backups_list()}
+            self.assertEqual(len(remaining), 3)
+            self.assertIn(newest.name, remaining)
+
+            # Restoring oldest remaining backup must NOT delete it even with retention=2
+            oldest_remaining = sorted(selectors.get_backups_list(), key=lambda b: b.created_at)[0].filename
+            with override_settings(BACKUP_RETENTION_COUNT=2):
+                services.backup_restore(filename=oldest_remaining, actor=self.admin_user)
+                after_restore_names = {b.filename for b in selectors.get_backups_list()}
+                self.assertIn(oldest_remaining, after_restore_names)
+
+        # PostgreSQL pg_dump / pg_restore streaming path (mocked binaries & DB config)
+        with tempfile.TemporaryDirectory() as tmpdir, override_settings(
+            BACKUP_ROOT=tmpdir,
+            BACKUP_ENCRYPTION_KEY=self.backup_key,
+            DATABASES={
+                'default': {
+                    'ENGINE': 'django.db.backends.postgresql',
+                    'NAME': 'servicing_db',
+                    'USER': 'postgres',
+                    'PASSWORD': 'secret',
+                    'HOST': 'db',
+                    'PORT': '5432',
+                }
+            },
+        ):
+            def fake_which(name: str):
+                return f'/usr/bin/{name}' if name in ('pg_dump', 'pg_restore') else None
+
+            def fake_run(cmd, env=None, capture_output=False, text=False, check=False):
+                if cmd[0] == 'pg_dump':
+                    out_file = Path(cmd[cmd.index('-f') + 1])
+                    out_file.write_bytes(b'PGDMP\x01\x0e\x00mock-custom-dump')
+                    return subprocess.CompletedProcess(cmd, 0, stdout='', stderr='')
+                if cmd[0] == 'pg_restore' and '--list' in cmd:
+                    return subprocess.CompletedProcess(
+                        cmd,
+                        0,
+                        stdout='1; 0 0 TABLE public django_migrations postgres\n2; 0 0 TABLE public auth_user postgres\n3; 0 0 TABLE public accounts_profile postgres\n',
+                        stderr='',
+                    )
+                if cmd[0] == 'pg_restore':
+                    return subprocess.CompletedProcess(cmd, 0, stdout='', stderr='')
+                raise AssertionError(f'Unexpected command: {cmd}')
+
+            with patch('accounts.backup_service.shutil.which', side_effect=fake_which), patch(
+                'accounts.backup_service.subprocess.run', side_effect=fake_run
+            ) as mock_run:
+                pg_backup = backup_service.create_database_backup(prune=False)
+                self.assertTrue(pg_backup.name.endswith('.enc'))
+                self.assertFalse(pg_backup.name.endswith('.json.enc'))
+                self.assertTrue(pg_backup.read_bytes().startswith(b'HMMSBK02'))
+
+                kind, staged = backup_service.decrypt_and_stage_backup(backup_path=pg_backup)
+                try:
+                    self.assertEqual(kind, 'pgdump')
+                    backup_service.apply_staged_backup(payload_kind=kind, staged_path=staged)
+                finally:
+                    staged.unlink(missing_ok=True)
+                self.assertTrue(any(call.args[0][0] == 'pg_restore' and '-d' in call.args[0] for call in mock_run.call_args_list))
+
+            # Fallback to JSON when pg_dump binary is absent
+            with patch('accounts.backup_service.shutil.which', return_value=None):
+                fallback_backup = backup_service.create_database_backup(prune=False)
+                self.assertTrue(fallback_backup.name.endswith('.json.enc'))

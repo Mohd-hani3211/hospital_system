@@ -98,17 +98,26 @@ def _format_duration(delta):
     return f'{minutes} دقيقة'
 
 
+def _completion_duration_expression():
+    return ExpressionWrapper(
+        Coalesce('completed_at', 'updated_at') - F('created_at'),
+        output_field=DurationField(),
+    )
+
+
+def _created_updated_duration_expression():
+    return ExpressionWrapper(
+        F('updated_at') - F('created_at'),
+        output_field=DurationField(),
+    )
+
+
 def _average_completion_duration(queryset):
-    return queryset.annotate(
-        finished_at=Coalesce('completed_at', 'updated_at'),
-        duration=ExpressionWrapper(F('finished_at') - F('created_at'), output_field=DurationField()),
-    ).aggregate(avg_duration=Avg('duration'))['avg_duration']
+    return queryset.aggregate(avg_duration=Avg(_completion_duration_expression()))['avg_duration']
 
 
 def _average_created_updated_duration(queryset):
-    return queryset.annotate(
-        duration=ExpressionWrapper(F('updated_at') - F('created_at'), output_field=DurationField()),
-    ).aggregate(avg_duration=Avg('duration'))['avg_duration']
+    return queryset.aggregate(avg_duration=Avg(_created_updated_duration_expression()))['avg_duration']
 
 
 def _user_label(user):
@@ -123,22 +132,10 @@ def _chart_from_counts(rows, label_key='label', value_key='count'):
 
 
 def get_dashboard_querysets(user):
-    maintenance_queryset = get_visible_maintenance_requests(
-        user,
-        MaintenanceRequest.objects.select_related('requester', 'department', 'assigned_technician__user'),
-    )
-    spare_queryset = get_visible_spare_part_requests(
-        user,
-        SparePartRequest.objects.select_related('maintenance_request', 'engineer__user').prefetch_related('spare_parts'),
-    )
-    report_queryset = get_visible_complete_reports(
-        user,
-        CompleteReport.objects.select_related('maintenance_request', 'maintenance_request__assigned_technician__user'),
-    )
     return {
-        'maintenance': maintenance_queryset,
-        'spare_parts': spare_queryset,
-        'reports': report_queryset,
+        'maintenance': get_visible_maintenance_requests(user),
+        'spare_parts': get_visible_spare_part_requests(user),
+        'reports': get_visible_complete_reports(user),
     }
 
 
@@ -152,29 +149,43 @@ def dashboard_has_visible_data(querysets):
 
 def get_maintenance_kpis(start_dt, end_dt, querysets):
     queryset = _date_filtered(querysets['maintenance'], 'created_at', start_dt, end_dt)
-    completed = queryset.filter(status='completed')
-    rejected_count = queryset.filter(status='rejected').count()
-    completed_count = completed.count()
-    closed_total = completed_count + rejected_count
-    avg_duration = _average_completion_duration(completed)
-    success_rate = round((completed_count / closed_total) * 100, 1) if closed_total else 0
     delayed_threshold = timezone.now() - timedelta(days=3)
+    active_filter = ~Q(status__in=FINAL_MAINTENANCE_STATUSES)
+
+    maintenance_agg = queryset.aggregate(
+        total_maintenance=Count('id'),
+        active_maintenance=Count('id', filter=active_filter),
+        completed_maintenance=Count('id', filter=Q(status='completed')),
+        rejected_maintenance=Count('id', filter=Q(status='rejected')),
+        delayed_requests=Count('id', filter=active_filter & Q(created_at__lt=delayed_threshold)),
+        avg_completion_duration=Avg(_completion_duration_expression(), filter=Q(status='completed')),
+    )
+
+    completed_count = maintenance_agg['completed_maintenance'] or 0
+    rejected_count = maintenance_agg['rejected_maintenance'] or 0
+    closed_total = completed_count + rejected_count
+    success_rate = round((completed_count / closed_total) * 100, 1) if closed_total else 0
 
     spare_queryset = _date_filtered(querysets['spare_parts'], 'created_at', start_dt, end_dt)
-    reports = _date_filtered(querysets['reports'], 'created_at', start_dt, end_dt)
+    spare_agg = spare_queryset.aggregate(
+        total_spare_parts=Count('id'),
+        completed_spare_parts=Count('id', filter=Q(status='avaliable_parts_issued')),
+        rejected_spare_parts=Count('id', filter=Q(status='rejected')),
+    )
+    reports_total = _date_filtered(querysets['reports'], 'created_at', start_dt, end_dt).count()
 
     return {
-        'total_maintenance': queryset.count(),
-        'active_maintenance': queryset.exclude(status__in=FINAL_MAINTENANCE_STATUSES).count(),
+        'total_maintenance': maintenance_agg['total_maintenance'] or 0,
+        'active_maintenance': maintenance_agg['active_maintenance'] or 0,
         'completed_maintenance': completed_count,
         'rejected_maintenance': rejected_count,
-        'avg_completion_time': _format_duration(avg_duration),
-        'total_spare_parts': spare_queryset.count(),
-        'completed_spare_parts': spare_queryset.filter(status='avaliable_parts_issued').count(),
-        'rejected_spare_parts': spare_queryset.filter(status='rejected').count(),
-        'total_reports': reports.count(),
+        'avg_completion_time': _format_duration(maintenance_agg['avg_completion_duration']),
+        'total_spare_parts': spare_agg['total_spare_parts'] or 0,
+        'completed_spare_parts': spare_agg['completed_spare_parts'] or 0,
+        'rejected_spare_parts': spare_agg['rejected_spare_parts'] or 0,
+        'total_reports': reports_total,
         'success_rate': success_rate,
-        'delayed_requests': queryset.exclude(status__in=FINAL_MAINTENANCE_STATUSES).filter(created_at__lt=delayed_threshold).count(),
+        'delayed_requests': maintenance_agg['delayed_requests'] or 0,
     }
 
 
@@ -196,10 +207,11 @@ def get_maintenance_charts_data(start_dt, end_dt, group_by, querysets):
     }
     status_rows = queryset.values('status').annotate(count=Count('id')).order_by('status')
     department_rows = queryset.values('department__name').annotate(count=Count('id')).order_by('-count')[:8]
-    latest_active = queryset.exclude(status__in=FINAL_MAINTENANCE_STATUSES).select_related(
-        'department',
-        'assigned_technician__user',
-    ).order_by('-created_at')[:10]
+    latest_active = list(
+        queryset.exclude(status__in=FINAL_MAINTENANCE_STATUSES)
+        .select_related('department', 'assigned_technician__user')
+        .order_by('-created_at')[:10]
+    )
     return {
         'timeline': timeline,
         'status': {
@@ -215,41 +227,48 @@ def get_maintenance_charts_data(start_dt, end_dt, group_by, querysets):
 
 
 def get_engineer_performance_data(start_dt, end_dt, querysets):
-    maintenance_queryset = querysets['maintenance']
-    engineers = Profile.objects.filter(specialty__isnull=False).select_related('user', 'specialty').annotate(
-        assigned_count=Count(
-            'assigned_tasks',
-            filter=Q(assigned_tasks__in=maintenance_queryset, assigned_tasks__created_at__gte=start_dt, assigned_tasks__created_at__lte=end_dt),
-            distinct=True,
-        ),
-        completed_count=Count(
-            'assigned_tasks',
-            filter=Q(assigned_tasks__in=maintenance_queryset, assigned_tasks__created_at__gte=start_dt, assigned_tasks__created_at__lte=end_dt, assigned_tasks__status='completed'),
-            distinct=True,
-        ),
-        active_count=Count(
-            'assigned_tasks',
-            filter=Q(assigned_tasks__in=maintenance_queryset, assigned_tasks__created_at__gte=start_dt, assigned_tasks__created_at__lte=end_dt) & ~Q(assigned_tasks__status__in=FINAL_MAINTENANCE_STATUSES),
-            distinct=True,
-        ),
-        avg_completion_duration=Avg(
-            ExpressionWrapper(
-                Coalesce(F('assigned_tasks__completed_at'), F('assigned_tasks__updated_at')) - F('assigned_tasks__created_at'),
-                output_field=DurationField(),
+    filtered_requests = _date_filtered(
+        querysets['maintenance'],
+        'created_at',
+        start_dt,
+        end_dt,
+    ).filter(
+        assigned_technician__isnull=False,
+        assigned_technician__specialty__isnull=False,
+    )
+    active_filter = ~Q(status__in=FINAL_MAINTENANCE_STATUSES)
+    aggregated_rows = list(
+        filtered_requests.values('assigned_technician_id')
+        .annotate(
+            assigned_count=Count('id', distinct=True),
+            completed_count=Count('id', filter=Q(status='completed'), distinct=True),
+            active_count=Count('id', filter=active_filter, distinct=True),
+            avg_completion_duration=Avg(
+                _completion_duration_expression(),
+                filter=Q(status='completed'),
             ),
-            filter=Q(assigned_tasks__in=maintenance_queryset, assigned_tasks__created_at__gte=start_dt, assigned_tasks__created_at__lte=end_dt, assigned_tasks__status='completed'),
-        ),
-    ).order_by('-completed_count', '-assigned_count')
+        )
+        .order_by('-completed_count', '-assigned_count', 'assigned_technician_id')
+    )
+    engineer_ids = [row['assigned_technician_id'] for row in aggregated_rows]
+    engineers_by_id = (
+        Profile.objects.filter(pk__in=engineer_ids)
+        .select_related('user', 'specialty')
+        .in_bulk()
+        if engineer_ids
+        else {}
+    )
     rows = [
         {
-            'engineer': engineer,
-            'assigned_count': engineer.assigned_count,
-            'completed_count': engineer.completed_count,
-            'active_count': engineer.active_count,
-            'avg_completion_time': _format_duration(engineer.avg_completion_duration),
+            'engineer': engineers_by_id[row['assigned_technician_id']],
+            'assigned_count': row['assigned_count'],
+            'completed_count': row['completed_count'],
+            'active_count': row['active_count'],
+            'avg_completion_time': _format_duration(row['avg_completion_duration']),
         }
-        for engineer in engineers
-        if engineer.assigned_count or engineer.completed_count or engineer.active_count
+        for row in aggregated_rows
+        if row['assigned_technician_id'] in engineers_by_id
+        and (row['assigned_count'] or row['completed_count'] or row['active_count'])
     ]
     return {
         'rows': rows,
@@ -267,10 +286,12 @@ def get_spare_part_analytics(start_dt, end_dt, querysets):
     part_rows = SpareParts.objects.filter(order__in=querysets['spare_parts'], order__created_at__gte=start_dt, order__created_at__lte=end_dt).values('part_name').annotate(
         total_quantity=Sum('quantity'),
     ).order_by('-total_quantity')[:8]
-    latest_active = queryset.exclude(status__in=FINAL_SPARE_PART_STATUSES).select_related(
-        'maintenance_request',
-        'engineer__user',
-    ).prefetch_related('spare_parts').order_by('-created_at')[:10]
+    latest_active = list(
+        queryset.exclude(status__in=FINAL_SPARE_PART_STATUSES)
+        .select_related('maintenance_request', 'engineer__user')
+        .prefetch_related('spare_parts')
+        .order_by('-created_at')[:10]
+    )
     return {
         'status': {
             'labels': [SparePartRequest(status=row['status']).get_status_display() for row in status_rows],
@@ -293,10 +314,11 @@ def get_complete_report_analytics(start_dt, end_dt, querysets):
     status_rows = queryset.values('status').annotate(count=Count('id')).order_by('status')
     accepted_reports = queryset.filter(status='accepted')
     avg_duration = _average_created_updated_duration(accepted_reports)
-    awaiting_reports = queryset.filter(status='awaiting_acceptenace').select_related(
-        'maintenance_request',
-        'maintenance_request__assigned_technician__user',
-    ).order_by('-created_at')[:10]
+    awaiting_reports = list(
+        queryset.filter(status='awaiting_acceptenace')
+        .select_related('maintenance_request', 'maintenance_request__assigned_technician__user')
+        .order_by('-created_at')[:10]
+    )
     return {
         'status': {
             'labels': [CompleteReport(status=row['status']).get_status_display() for row in status_rows],
@@ -309,13 +331,13 @@ def get_complete_report_analytics(start_dt, end_dt, querysets):
 
 def get_approval_analytics(start_dt, end_dt, querysets):
     spare_approvals = _date_filtered(
-        SparePartApproval.objects.filter(request__in=querysets['spare_parts']).select_related('approver'),
+        SparePartApproval.objects.filter(request__in=querysets['spare_parts']),
         'created_at',
         start_dt,
         end_dt,
     )
     report_approvals = _date_filtered(
-        CompleteReportApproval.objects.filter(report__in=querysets['reports']).select_related('approver'),
+        CompleteReportApproval.objects.filter(report__in=querysets['reports']),
         'created_at',
         start_dt,
         end_dt,
@@ -341,13 +363,27 @@ def get_approval_analytics(start_dt, end_dt, querysets):
             approver_map[key]['total'] += row['total']
     approvers = sorted(approver_map.values(), key=lambda item: item['total'], reverse=True)
 
+    duration_expr = _created_updated_duration_expression()
+    spare_updated = _date_filtered(querysets['spare_parts'], 'updated_at', start_dt, end_dt)
+    spare_agg = spare_updated.aggregate(
+        approved=Count('id', filter=Q(acceptance__gte=8)),
+        rejected=Count('id', filter=Q(status='rejected')),
+        avg_acceptance_time=Avg(duration_expr, filter=Q(acceptance__gte=8)),
+    )
+    report_updated = _date_filtered(querysets['reports'], 'updated_at', start_dt, end_dt)
+    report_agg = report_updated.aggregate(
+        approved=Count('id', filter=Q(status='accepted')),
+        rejected=Count('id', filter=Q(status='rejected')),
+        avg_acceptance_time=Avg(duration_expr, filter=Q(status='accepted')),
+    )
+
     return {
-        'spare_requests_approved': _date_filtered(querysets['spare_parts'].filter(acceptance__gte=8), 'updated_at', start_dt, end_dt).count(),
-        'spare_requests_rejected': _date_filtered(querysets['spare_parts'].filter(status='rejected'), 'updated_at', start_dt, end_dt).count(),
-        'reports_approved': _date_filtered(querysets['reports'].filter(status='accepted'), 'updated_at', start_dt, end_dt).count(),
-        'reports_rejected': _date_filtered(querysets['reports'].filter(status='rejected'), 'updated_at', start_dt, end_dt).count(),
-        'spare_avg_acceptance_time': _format_duration(_average_created_updated_duration(_date_filtered(querysets['spare_parts'].filter(acceptance__gte=8), 'updated_at', start_dt, end_dt))),
-        'report_avg_acceptance_time': _format_duration(_average_created_updated_duration(_date_filtered(querysets['reports'].filter(status='accepted'), 'updated_at', start_dt, end_dt))),
+        'spare_requests_approved': spare_agg['approved'] or 0,
+        'spare_requests_rejected': spare_agg['rejected'] or 0,
+        'reports_approved': report_agg['approved'] or 0,
+        'reports_rejected': report_agg['rejected'] or 0,
+        'spare_avg_acceptance_time': _format_duration(spare_agg['avg_acceptance_time']),
+        'report_avg_acceptance_time': _format_duration(report_agg['avg_acceptance_time']),
         'approvers': approvers[:10],
         'top_approvers_chart': {
             'labels': [item['name'] for item in approvers[:5]],
@@ -358,29 +394,50 @@ def get_approval_analytics(start_dt, end_dt, querysets):
 
 def get_executive_analytics(start_dt, end_dt, querysets):
     queryset = _date_filtered(querysets['maintenance'], 'created_at', start_dt, end_dt)
-    completed = queryset.filter(status='completed').count()
-    rejected = queryset.filter(status='rejected').count()
-    closed_total = completed + rejected
     delayed_now = timezone.now()
-    delayed_base = queryset.exclude(status__in=FINAL_MAINTENANCE_STATUSES)
+    active_filter = ~Q(status__in=FINAL_MAINTENANCE_STATUSES)
+    agg = queryset.aggregate(
+        completed=Count('id', filter=Q(status='completed')),
+        rejected=Count('id', filter=Q(status='rejected')),
+        avg_lifecycle=Avg(_completion_duration_expression(), filter=Q(status='completed')),
+        delayed_3=Count('id', filter=active_filter & Q(created_at__lt=delayed_now - timedelta(days=3))),
+        delayed_7=Count('id', filter=active_filter & Q(created_at__lt=delayed_now - timedelta(days=7))),
+        delayed_14=Count('id', filter=active_filter & Q(created_at__lt=delayed_now - timedelta(days=14))),
+    )
+    completed = agg['completed'] or 0
+    rejected = agg['rejected'] or 0
+    closed_total = completed + rejected
     return {
         'success_rate': round((completed / closed_total) * 100, 1) if closed_total else 0,
-        'avg_lifecycle': _format_duration(_average_completion_duration(queryset.filter(status='completed'))),
+        'avg_lifecycle': _format_duration(agg['avg_lifecycle']),
         'delayed_table': [
-            {'label': 'أكثر من 3 أيام', 'count': delayed_base.filter(created_at__lt=delayed_now - timedelta(days=3)).count()},
-            {'label': 'أكثر من 7 أيام', 'count': delayed_base.filter(created_at__lt=delayed_now - timedelta(days=7)).count()},
-            {'label': 'أكثر من 14 يوم', 'count': delayed_base.filter(created_at__lt=delayed_now - timedelta(days=14)).count()},
+            {'label': 'أكثر من 3 أيام', 'count': agg['delayed_3'] or 0},
+            {'label': 'أكثر من 7 أيام', 'count': agg['delayed_7'] or 0},
+            {'label': 'أكثر من 14 يوم', 'count': agg['delayed_14'] or 0},
         ],
     }
 
 
 def get_latest_activity_data(start_dt, end_dt, querysets):
     activities = []
-    maintenance_rows = _date_filtered(querysets['maintenance'], 'updated_at', start_dt, end_dt).order_by('-updated_at')[:10]
-    spare_rows = _date_filtered(querysets['spare_parts'], 'updated_at', start_dt, end_dt).order_by('-updated_at')[:10]
-    report_rows = _date_filtered(querysets['reports'], 'updated_at', start_dt, end_dt).order_by('-updated_at')[:10]
-    spare_approvals = _date_filtered(SparePartApproval.objects.filter(request__in=querysets['spare_parts']).select_related('approver', 'request'), 'created_at', start_dt, end_dt).order_by('-created_at')[:10]
-    report_approvals = _date_filtered(CompleteReportApproval.objects.filter(report__in=querysets['reports']).select_related('approver', 'report'), 'created_at', start_dt, end_dt).order_by('-created_at')[:10]
+    maintenance_rows = (
+        _date_filtered(querysets['maintenance'], 'updated_at', start_dt, end_dt)
+        .select_related('requester')
+        .order_by('-updated_at')[:10]
+    )
+    spare_rows = (
+        _date_filtered(querysets['spare_parts'], 'updated_at', start_dt, end_dt)
+        .prefetch_related(None)
+        .select_related('engineer__user')
+        .order_by('-updated_at')[:10]
+    )
+    report_rows = (
+        _date_filtered(querysets['reports'], 'updated_at', start_dt, end_dt)
+        .select_related('maintenance_request__assigned_technician__user')
+        .order_by('-updated_at')[:10]
+    )
+    spare_approvals = _date_filtered(SparePartApproval.objects.filter(request__in=querysets['spare_parts']).select_related('approver'), 'created_at', start_dt, end_dt).order_by('-created_at')[:10]
+    report_approvals = _date_filtered(CompleteReportApproval.objects.filter(report__in=querysets['reports']).select_related('approver'), 'created_at', start_dt, end_dt).order_by('-created_at')[:10]
 
     for item in maintenance_rows:
         activities.append({

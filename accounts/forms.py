@@ -2,6 +2,8 @@ import re
 
 from django import forms
 from django.contrib.auth.models import User
+from django.db.models.fields.files import FieldFile
+from PIL import Image, UnidentifiedImageError
 
 from .models import (
     ApprovalDelegation,
@@ -520,6 +522,69 @@ class SpecialtyForm(forms.ModelForm):
         }
 
 
+MAX_LOGO_FILE_SIZE = 2 * 1024 * 1024  # 2 MB
+ALLOWED_LOGO_FORMATS = {'PNG', 'JPEG', 'JPG', 'WEBP'}
+MAX_LOGO_DIMENSION = 4096
+MAX_LOGO_PIXELS = 4096 * 4096
+
+
+def _validate_logo_file(logo) -> None:
+    """Validate uploaded logo size, format, pixel dimensions, and Pillow integrity."""
+    file_size = getattr(logo, 'size', None)
+    if file_size is not None and file_size > MAX_LOGO_FILE_SIZE:
+        raise forms.ValidationError("حجم ملف الشعار يجب ألا يتجاوز 2 ميجابايت.")
+
+    if hasattr(logo, 'seek'):
+        logo.seek(0)
+    try:
+        with Image.open(logo) as img:
+            image_format = (img.format or '').upper()
+            width, height = img.size
+            if image_format not in ALLOWED_LOGO_FORMATS:
+                raise forms.ValidationError(
+                    "صيغة الشعار غير مدعومة. الصيغ المسموح بها هي: PNG و JPEG و JPG و WEBP."
+                )
+            if width <= 0 or height <= 0:
+                raise forms.ValidationError("أبعاد صورة الشعار غير صالحة.")
+            if (
+                width > MAX_LOGO_DIMENSION
+                or height > MAX_LOGO_DIMENSION
+                or (width * height) > MAX_LOGO_PIXELS
+            ):
+                raise forms.ValidationError(
+                    f"أبعاد صورة الشعار كبيرة جداً. الحد الأقصى المسموح به هو {MAX_LOGO_DIMENSION}×{MAX_LOGO_DIMENSION} بكسل."
+                )
+            img.verify()
+    except forms.ValidationError:
+        raise
+    except Image.DecompressionBombError:
+        raise forms.ValidationError(
+            f"أبعاد صورة الشعار كبيرة جداً. الحد الأقصى المسموح به هو {MAX_LOGO_DIMENSION}×{MAX_LOGO_DIMENSION} بكسل."
+        )
+    except (UnidentifiedImageError, OSError, ValueError):
+        raise forms.ValidationError("الملف المرفق ليس صورة صالحة أو أنه تالف.")
+    finally:
+        if hasattr(logo, 'seek'):
+            logo.seek(0)
+
+
+class ValidatedLogoField(forms.ImageField):
+    """ImageField that enforces size and dimension guards before full Pillow decoding."""
+
+    def to_python(self, data):
+        if data in self.empty_values or data is False:
+            return super().to_python(data)
+        if isinstance(data, FieldFile) and getattr(data, '_committed', False):
+            return super().to_python(data)
+
+        file_size = getattr(data, 'size', None)
+        if file_size is not None and file_size > MAX_LOGO_FILE_SIZE:
+            raise forms.ValidationError("حجم ملف الشعار يجب ألا يتجاوز 2 ميجابايت.")
+
+        _validate_logo_file(data)
+        return super().to_python(data)
+
+
 class SystemSettingsForm(forms.ModelForm):
     class Meta:
         model = SystemSettings
@@ -533,13 +598,31 @@ class SystemSettingsForm(forms.ModelForm):
             'footer_text',
             'maintenance_policy_notes',
         ]
+        field_classes = {
+            'logo': ValidatedLogoField,
+        }
+        error_messages = {
+            'logo': {
+                'invalid_image': "الملف المرفق ليس صورة صالحة أو أنه تالف.",
+            },
+        }
         widgets = {
             'system_name': forms.TextInput(attrs={'class': 'form-control'}),
             'organization_name': forms.TextInput(attrs={'class': 'form-control'}),
-            'logo': forms.FileInput(attrs={'class': 'hospital-logo-input', 'accept': 'image/*'}),
+            'logo': forms.FileInput(attrs={'class': 'hospital-logo-input', 'accept': 'image/png,image/jpeg,image/webp'}),
             'phone': forms.TextInput(attrs={'class': 'form-control'}),
             'email': forms.EmailInput(attrs={'class': 'form-control'}),
             'address': forms.TextInput(attrs={'class': 'form-control'}),
             'footer_text': forms.TextInput(attrs={'class': 'form-control'}),
             'maintenance_policy_notes': forms.Textarea(attrs={'class': 'form-control', 'rows': 5}),
         }
+
+    def clean_logo(self):
+        logo = self.cleaned_data.get('logo')
+        if not logo:
+            return logo
+        if isinstance(logo, FieldFile) and getattr(logo, '_committed', False):
+            return logo
+
+        _validate_logo_file(logo)
+        return logo

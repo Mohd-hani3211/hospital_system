@@ -112,6 +112,7 @@ services:
       - ./nginx/ssl:/etc/nginx/ssl:ro
       - static_volume:/app/staticfiles:ro
       - media_volume:/app/media:ro
+      - backups_volume:/app/backups:ro
     depends_on:
       web:
         condition: service_healthy

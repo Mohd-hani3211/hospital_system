@@ -7,8 +7,9 @@ from django.contrib.messages.middleware import MessageMiddleware
 from django.contrib.sessions.middleware import SessionMiddleware
 from django.core.cache import cache
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.db import IntegrityError, transaction
-from django.test import RequestFactory, TestCase
+from django.db import IntegrityError, connection, transaction
+from django.test import RequestFactory, TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
@@ -23,7 +24,7 @@ from accounts.models import (
     Specialty,
 )
 from hospital_units.models import Building, Department, Floor
-from maintenance import context_processors, selectors, services
+from maintenance import context_processors, notifications, selectors, services
 from maintenance.models import (
     CompleteReportApproval,
     MaintenanceRequest,
@@ -557,6 +558,7 @@ class DynamicApprovalHierarchyTests(TestCase):
 class MaintenanceTestMixin:
     def init_maintenance_fixtures(self):
         selectors.invalidate_sidebar_counts()
+        selectors.invalidate_dashboard_cache()
         self.building = Building.objects.create(name='Central Building')
         self.floor = Floor.objects.create(building=self.building, name='First Floor')
         self.department = Department.objects.create(floor=self.floor, name='Radiology')
@@ -1774,6 +1776,7 @@ class MaintenancePerformanceAndQueryTests(MaintenanceTestMixin, TestCase):
 
     def tearDown(self):
         selectors.invalidate_sidebar_counts()
+        selectors.invalidate_dashboard_cache()
 
     def test_spare_part_acceptance_state_uses_prefetched_cache_and_single_aggregate_fallback(self):
         maint = MaintenanceRequest.objects.create(
@@ -2118,3 +2121,288 @@ class MaintenancePerformanceAndQueryTests(MaintenanceTestMixin, TestCase):
                 user=self.supervisor,
             )
         self.assertEqual(len(built_spares), 3)
+
+    def test_dashboard_query_consolidation_caching_and_on_commit_invalidation(self):
+        second_engineer = self.create_user_with_profile(
+            'eng_two',
+            self.engineer_job,
+            first_name='Eng',
+            last_name='Two',
+            specialty=self.specialty,
+        )
+        now = timezone.now()
+        today_start = timezone.localtime(now).replace(hour=0, minute=0, second=0, microsecond=0)
+        m_completed = MaintenanceRequest.objects.create(
+            description='Completed chiller fix',
+            requester=self.dept_manager,
+            department=self.department,
+            required_specialty=self.specialty,
+            assigned_technician=self.engineer.profile,
+            status='completed',
+            completed_at=today_start + timedelta(minutes=30),
+        )
+        m_rejected = MaintenanceRequest.objects.create(
+            description='Rejected duplicate request',
+            requester=self.dept_manager,
+            department=self.department,
+            required_specialty=self.specialty,
+            assigned_technician=second_engineer.profile,
+            status='rejected',
+        )
+        m_delayed_15 = MaintenanceRequest.objects.create(
+            description='Old delayed request',
+            requester=self.other_dept_manager,
+            department=self.other_department,
+            required_specialty=self.specialty,
+            assigned_technician=self.engineer.profile,
+            status='awaiting_parts',
+        )
+        MaintenanceRequest.objects.filter(pk=m_delayed_15.pk).update(
+            created_at=now - timedelta(days=15),
+        )
+        MaintenanceRequest.objects.filter(pk=m_completed.pk).update(
+            created_at=today_start,
+        )
+
+        sp_approved = SparePartRequest.objects.create(
+            maintenance_request=m_completed,
+            engineer=self.engineer.profile,
+            order_kind='purchase_requisition',
+            description='Approved pump',
+            status='avaliable_parts_issued',
+            acceptance=8,
+        )
+        SpareParts.objects.create(order=sp_approved, part_name='Impeller', quantity=2, acceptance=1)
+        sp_rejected = SparePartRequest.objects.create(
+            maintenance_request=m_delayed_15,
+            engineer=self.engineer.profile,
+            order_kind='store_requisition',
+            description='Rejected valve',
+            status='rejected',
+            acceptance=0,
+        )
+        SpareParts.objects.create(order=sp_rejected, part_name='Valve', quantity=1, is_rejected=True)
+        SparePartApproval.objects.create(
+            request=sp_approved,
+            approver=self.supervisor,
+            approval_level=self.purchase_level_1,
+            decision='accepted',
+        )
+
+        rep_accepted = CompleteReport.objects.create(
+            maintenance_request=m_completed,
+            complete_report='Fixed and tested',
+            status='accepted',
+            acceptance=1,
+        )
+        CompleteReport.objects.create(
+            maintenance_request=m_delayed_15,
+            complete_report='Awaiting review',
+            status='awaiting_acceptenace',
+        )
+        CompleteReportApproval.objects.create(
+            report=rep_accepted,
+            approver=self.supervisor,
+            approval_level=self.report_level_1,
+            decision='accepted',
+        )
+
+        date_range = selectors.get_dashboard_date_range(period='last_30_days')
+        start_dt, end_dt = date_range['start_dt'], date_range['end_dt']
+        querysets = selectors.get_dashboard_querysets(user=self.supervisor)
+
+        with self.assertNumQueries(3):
+            kpis = selectors.get_maintenance_kpis(start_dt=start_dt, end_dt=end_dt, querysets=querysets)
+        self.assertEqual(kpis['total_maintenance'], 3)
+        self.assertEqual(kpis['active_maintenance'], 1)
+        self.assertEqual(kpis['completed_maintenance'], 1)
+        self.assertEqual(kpis['rejected_maintenance'], 1)
+        self.assertEqual(kpis['delayed_requests'], 1)
+        self.assertEqual(kpis['total_spare_parts'], 2)
+        self.assertEqual(kpis['completed_spare_parts'], 1)
+        self.assertEqual(kpis['rejected_spare_parts'], 1)
+        self.assertEqual(kpis['total_reports'], 2)
+        self.assertEqual(kpis['success_rate'], 50.0)
+
+        with self.assertNumQueries(1):
+            executive = selectors.get_executive_analytics(start_dt=start_dt, end_dt=end_dt, querysets=querysets)
+        self.assertEqual(executive['success_rate'], 50.0)
+        self.assertEqual([row['count'] for row in executive['delayed_table']], [1, 1, 1])
+
+        with self.assertNumQueries(4):
+            approvals = selectors.get_approval_analytics(start_dt=start_dt, end_dt=end_dt, querysets=querysets)
+        self.assertEqual(approvals['spare_requests_approved'], 1)
+        self.assertEqual(approvals['spare_requests_rejected'], 1)
+        self.assertEqual(approvals['reports_approved'], 1)
+        self.assertEqual(approvals['reports_rejected'], 0)
+        self.assertEqual(approvals['approvers'][0]['total'], 2)
+
+        with CaptureQueriesContext(connection) as eng_queries:
+            eng_perf = selectors.get_engineer_performance_data(
+                start_dt=start_dt,
+                end_dt=end_dt,
+                querysets=querysets,
+            )
+        self.assertEqual(len(eng_queries), 2)
+        for query_info in eng_queries:
+            self.assertNotIn('IN (SELECT DISTINCT', query_info['sql'])
+        self.assertEqual(len(eng_perf['rows']), 2)
+        self.assertEqual(eng_perf['rows'][0]['engineer'], self.engineer.profile)
+        self.assertEqual(eng_perf['rows'][0]['completed_count'], 1)
+        self.assertEqual(eng_perf['rows'][0]['assigned_count'], 2)
+
+        with self.assertNumQueries(5):
+            activities = selectors.get_latest_activity_data(
+                start_dt=start_dt,
+                end_dt=end_dt,
+                querysets=querysets,
+            )
+        self.assertTrue(activities)
+
+        # Complete dashboard context load + 0-query cache hit (even with fresh User instance).
+        selectors.invalidate_dashboard_cache()
+        with self.assertNumQueries(27):
+            ctx = selectors.build_maintenance_dashboard_context(
+                user=self.supervisor,
+                period='last_30_days',
+            )
+        self.assertTrue(ctx['dashboard_has_data'])
+        self.assertEqual(ctx['kpis']['total_maintenance'], 3)
+
+        fresh_supervisor = User.objects.get(pk=self.supervisor.pk)
+        with self.assertNumQueries(0):
+            cached_ctx = selectors.build_maintenance_dashboard_context(
+                user=fresh_supervisor,
+                period='last_30_days',
+            )
+        self.assertEqual(cached_ctx['kpis']['total_maintenance'], 3)
+
+        # Different period misses cache cleanly.
+        today_ctx = selectors.build_maintenance_dashboard_context(
+            user=fresh_supervisor,
+            period='today',
+        )
+        self.assertEqual(today_ctx['kpis']['total_maintenance'], 2)
+
+        # Per-user notification read invalidates sidebar only, leaving dashboard cache intact.
+        notif = Notification.objects.create(
+            recipient=self.supervisor,
+            title='Alert',
+            message='Check',
+        )
+        with self.captureOnCommitCallbacks(execute=True):
+            services.mark_notification_as_read(notification=notif, actor=self.supervisor)
+        with self.assertNumQueries(0):
+            still_cached = selectors.build_maintenance_dashboard_context(
+                user=fresh_supervisor,
+                period='last_30_days',
+            )
+        self.assertEqual(still_cached['kpis']['total_maintenance'], 3)
+
+        # Workflow mutation invalidates dashboard cache on transaction commit.
+        with self.captureOnCommitCallbacks(execute=True):
+            services.maintenance_request_create(
+                actor=self.dept_manager,
+                description='New compressor alarm',
+                required_specialty=self.specialty,
+            )
+            with self.assertNumQueries(0):
+                pre_commit_ctx = selectors.build_maintenance_dashboard_context(
+                    user=fresh_supervisor,
+                    period='last_30_days',
+                )
+            self.assertEqual(pre_commit_ctx['kpis']['total_maintenance'], 3)
+
+        post_commit_ctx = selectors.build_maintenance_dashboard_context(
+            user=fresh_supervisor,
+            period='last_30_days',
+        )
+        self.assertEqual(post_commit_ctx['kpis']['total_maintenance'], 4)
+
+    def test_notify_users_single_query_deduplication_bulk_create_and_on_commit(self):
+        maint = MaintenanceRequest.objects.create(
+            description='Chiller pressure drop',
+            requester=self.dept_manager,
+            department=self.department,
+            required_specialty=self.specialty,
+            status='pending',
+        )
+        r1 = self.supervisor
+        r2 = self.procurement
+        r3 = self.store_keeper
+
+        # r1 already has an unread duplicate; r2 has only a read one (should still be notified).
+        Notification.objects.create(
+            recipient=r1,
+            title='Existing unread',
+            message='Existing',
+            notification_type='maintenance_needs_acceptance',
+            related_maintenance_request=maint,
+            is_read=False,
+        )
+        Notification.objects.create(
+            recipient=r2,
+            title='Existing read',
+            message='Already read',
+            notification_type='maintenance_needs_acceptance',
+            related_maintenance_request=maint,
+            is_read=True,
+        )
+
+        # Duplicate r2 in recipients list and None entry are deduplicated in memory;
+        # DB check + bulk insert take exactly 2 queries total.
+        with self.assertNumQueries(2):
+            created = notifications.notify_users(
+                [r1, r2, r3, r2, None],
+                'طلب صيانة جديد',
+                'يحتاج معالجة',
+                'maintenance_needs_acceptance',
+                maintenance_request=maint,
+            )
+        self.assertEqual([n.recipient_id for n in created], [r2.pk, r3.pk])
+        self.assertEqual(
+            Notification.objects.filter(
+                notification_type='maintenance_needs_acceptance',
+                related_maintenance_request=maint,
+                is_read=False,
+            ).count(),
+            3,
+        )
+
+        # deduplicate=False skips the SELECT query and performs only bulk_create (1 query).
+        with self.assertNumQueries(1):
+            forced = notifications.notify_users(
+                [r1, r2],
+                'إشعار مكرر',
+                'تفاصيل',
+                'general',
+                maintenance_request=maint,
+                deduplicate=False,
+            )
+        self.assertEqual(len(forced), 2)
+
+        # When RUNNING_TESTS=False inside an atomic block, bulk_create is deferred to on_commit.
+        with override_settings(RUNNING_TESTS=False):
+            with self.captureOnCommitCallbacks(execute=True):
+                deferred = notifications.notify_users(
+                    [r1, r2, r3],
+                    'تعيين مهندس',
+                    'تم التعيين',
+                    'maintenance_assigned',
+                    maintenance_request=maint,
+                )
+                self.assertEqual(deferred, [])
+                self.assertEqual(
+                    Notification.objects.filter(
+                        notification_type='maintenance_assigned',
+                        related_maintenance_request=maint,
+                    ).count(),
+                    0,
+                )
+            self.assertEqual(
+                Notification.objects.filter(
+                    notification_type='maintenance_assigned',
+                    related_maintenance_request=maint,
+                ).count(),
+                3,
+            )

@@ -61,7 +61,7 @@ from .notifications import (
     notify_spare_part_waiting_confirmation,
     notify_users,
 )
-from .selectors import invalidate_sidebar_counts
+from .selectors import invalidate_dashboard_cache, invalidate_sidebar_counts
 
 
 MAINTENANCE_REPORT_WAITING_STATUS = 'awaiting_completed_report_acceptenace'
@@ -172,8 +172,15 @@ __all__ = [
 
 
 def _schedule_sidebar_counts_invalidation(*, user_id: int | None = None) -> None:
-    """Bump sidebar counts cache version after the current transaction commits."""
-    transaction.on_commit(lambda: invalidate_sidebar_counts(user_id=user_id))
+    """Bump sidebar counts (and global dashboard) cache versions after the current transaction commits."""
+    if user_id is None:
+        def _invalidate_global() -> None:
+            invalidate_sidebar_counts()
+            invalidate_dashboard_cache()
+
+        transaction.on_commit(_invalidate_global)
+    else:
+        transaction.on_commit(lambda: invalidate_sidebar_counts(user_id=user_id))
 
 
 def _display_name(user: AbstractBaseUser) -> str:

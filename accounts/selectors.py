@@ -6,7 +6,7 @@ from typing import Any
 from django.conf import settings
 from django.contrib.auth.models import AbstractBaseUser, AnonymousUser, User
 from django.core.exceptions import ValidationError
-from django.db.models import Q, QuerySet
+from django.db.models import Exists, OuterRef, Prefetch, Q, QuerySet
 from django.shortcuts import get_object_or_404
 from django.urls import reverse
 from django.utils import timezone
@@ -14,9 +14,9 @@ from django.utils.dateparse import parse_date
 
 from hospital_units.models import Building, Department, Floor
 from maintenance.access import (
-    get_visible_complete_reports,
-    get_visible_maintenance_requests,
-    get_visible_spare_part_requests,
+    complete_report_access_filter,
+    maintenance_access_filter,
+    spare_part_access_filter,
 )
 from maintenance.models import (
     CompleteReportApproval,
@@ -24,6 +24,7 @@ from maintenance.models import (
     Notification,
     SparePartApproval,
     SparePartRequest,
+    SpareParts,
     complete_report as CompleteReport,
 )
 
@@ -1175,53 +1176,102 @@ def _append_global_result(
     return True
 
 
+def _resolve_search_permissions(
+    *,
+    user: AbstractBaseUser | AnonymousUser,
+    permissions: JobTitlePermission | None = None,
+) -> JobTitlePermission | None:
+    if not user or not user.is_authenticated:
+        return None
+    if permissions is not None:
+        return permissions
+    return _perm_get_effective_permissions(user)
+
+
+def _has_search_role_permission(
+    *,
+    user: AbstractBaseUser | AnonymousUser,
+    role_field: str,
+    permissions: JobTitlePermission | None = None,
+) -> bool:
+    effective = _resolve_search_permissions(user=user, permissions=permissions)
+    if effective is None:
+        return False
+    return bool(effective.can_manage_system_setup or getattr(effective, role_field, False))
+
+
+def _search_result_limit(results: list[dict[str, str]]) -> int:
+    remaining = GLOBAL_SEARCH_TOTAL_LIMIT - len(results)
+    if remaining <= 0:
+        return 0
+    return min(GLOBAL_SEARCH_TYPE_LIMIT, remaining)
+
+
 def _global_search_maintenance_queryset(
     *,
     user: AbstractBaseUser | AnonymousUser,
+    permissions: JobTitlePermission | None = None,
 ) -> QuerySet[MaintenanceRequest]:
     queryset = MaintenanceRequest.objects.select_related(
         'department',
         'department__floor',
         'department__floor__building',
         'required_specialty',
-        'assigned_technician',
-        'assigned_technician__user',
+    ).only(
+        'id',
+        'status',
+        'updated_at',
+        'department__id',
+        'department__name',
+        'department__floor__id',
+        'department__floor__name',
+        'department__floor__building__id',
+        'department__floor__building__name',
+        'required_specialty__id',
+        'required_specialty__name',
     )
-    if _perm_user_can_manage_system_setup(user) or _perm_user_has_role_permission(user, 'can_view_all_departments'):
+    if _has_search_role_permission(user=user, role_field='can_view_all_departments', permissions=permissions):
         return queryset
-    return get_visible_maintenance_requests(user, queryset)
+    return queryset.filter(maintenance_access_filter(user))
 
 
 def _global_search_spare_part_queryset(
     *,
     user: AbstractBaseUser | AnonymousUser,
+    permissions: JobTitlePermission | None = None,
 ) -> QuerySet[SparePartRequest]:
-    queryset = SparePartRequest.objects.select_related(
-        'maintenance_request',
-        'maintenance_request__department',
-        'maintenance_request__department__floor',
-        'maintenance_request__department__floor__building',
-        'engineer',
-        'engineer__user',
-    ).prefetch_related('spare_parts')
-    if _perm_user_can_manage_system_setup(user) or _perm_user_has_role_permission(user, 'can_view_all_departments'):
+    queryset = SparePartRequest.objects.only(
+        'id',
+        'maintenance_request_id',
+        'status',
+        'order_kind',
+        'updated_at',
+    ).prefetch_related(
+        Prefetch(
+            'spare_parts',
+            queryset=SpareParts.objects.only('id', 'order_id', 'part_name'),
+        )
+    )
+    if _has_search_role_permission(user=user, role_field='can_view_all_departments', permissions=permissions):
         return queryset
-    return get_visible_spare_part_requests(user, queryset)
+    return queryset.filter(spare_part_access_filter(user))
 
 
 def _global_search_complete_report_queryset(
     *,
     user: AbstractBaseUser | AnonymousUser,
+    permissions: JobTitlePermission | None = None,
 ) -> QuerySet[CompleteReport]:
-    queryset = CompleteReport.objects.select_related(
-        'maintenance_request',
-        'maintenance_request__department',
-        'maintenance_request__department__floor',
-        'maintenance_request__department__floor__building',
+    queryset = CompleteReport.objects.only(
+        'id',
+        'maintenance_request_id',
+        'status',
+        'complete_report',
+        'updated_at',
     )
-    if _perm_user_can_manage_system_setup(user) or _perm_user_has_role_permission(user, 'can_view_all_departments'):
+    if _has_search_role_permission(user=user, role_field='can_view_all_departments', permissions=permissions):
         return queryset
-    return get_visible_complete_reports(user, queryset)
+    return queryset.filter(complete_report_access_filter(user))
 
 
 def _search_maintenance_requests(
@@ -1229,7 +1279,17 @@ def _search_maintenance_requests(
     user: AbstractBaseUser | AnonymousUser,
     query: str,
     results: list[dict[str, str]],
+    permissions: JobTitlePermission | None = None,
 ) -> None:
+    limit = _search_result_limit(results)
+    if limit <= 0:
+        return
+    if (
+        not _has_search_role_permission(user=user, role_field='can_view_all_departments', permissions=permissions)
+        and getattr(user, 'profile', None) is None
+    ):
+        return
+
     search_query = (
         Q(description__icontains=query)
         | Q(department__name__icontains=query)
@@ -1239,17 +1299,20 @@ def _search_maintenance_requests(
         | Q(assigned_technician__user__first_name__icontains=query)
         | Q(assigned_technician__user__last_name__icontains=query)
         | Q(assigned_technician__user__username__icontains=query)
-        | Q(status__in=_matching_choice_values(MaintenanceRequest.STATUS_CHOICES, query))
-        | Q(priority__in=_matching_choice_values(MaintenanceRequest.PRIORITY_CHOICES, query))
     )
+    matching_statuses = _matching_choice_values(MaintenanceRequest.STATUS_CHOICES, query)
+    if matching_statuses:
+        search_query |= Q(status__in=matching_statuses)
+    matching_priorities = _matching_choice_values(MaintenanceRequest.PRIORITY_CHOICES, query)
+    if matching_priorities:
+        search_query |= Q(priority__in=matching_priorities)
     if query.isdigit():
         search_query |= Q(pk=int(query))
 
     for maintenance_request in (
-        _global_search_maintenance_queryset(user=user)
+        _global_search_maintenance_queryset(user=user, permissions=permissions)
         .filter(search_query)
-        .distinct()
-        .order_by('-updated_at')[:GLOBAL_SEARCH_TYPE_LIMIT]
+        .order_by('-updated_at')[:limit]
     ):
         specialty = maintenance_request.required_specialty.name if maintenance_request.required_specialty_id else ''
         title = f"طلب صيانة #{maintenance_request.pk}"
@@ -1274,7 +1337,23 @@ def _search_spare_part_requests(
     user: AbstractBaseUser | AnonymousUser,
     query: str,
     results: list[dict[str, str]],
+    permissions: JobTitlePermission | None = None,
 ) -> None:
+    limit = _search_result_limit(results)
+    if limit <= 0:
+        return
+    if (
+        not _has_search_role_permission(user=user, role_field='can_view_all_departments', permissions=permissions)
+        and getattr(user, 'profile', None) is None
+    ):
+        return
+
+    part_name_exists = Exists(
+        SpareParts.objects.filter(
+            order_id=OuterRef('pk'),
+            part_name__icontains=query,
+        )
+    )
     search_query = (
         Q(description__icontains=query)
         | Q(maintenance_request__department__name__icontains=query)
@@ -1283,18 +1362,21 @@ def _search_spare_part_requests(
         | Q(engineer__user__first_name__icontains=query)
         | Q(engineer__user__last_name__icontains=query)
         | Q(engineer__user__username__icontains=query)
-        | Q(spare_parts__part_name__icontains=query)
-        | Q(status__in=_matching_choice_values(SparePartRequest.STATUS_CHOICES, query))
-        | Q(order_kind__in=_matching_choice_values(SparePartRequest.order_kinds_choices, query))
+        | part_name_exists
     )
+    matching_statuses = _matching_choice_values(SparePartRequest.STATUS_CHOICES, query)
+    if matching_statuses:
+        search_query |= Q(status__in=matching_statuses)
+    matching_order_kinds = _matching_choice_values(SparePartRequest.order_kinds_choices, query)
+    if matching_order_kinds:
+        search_query |= Q(order_kind__in=matching_order_kinds)
     if query.isdigit():
         search_query |= Q(pk=int(query)) | Q(maintenance_request_id=int(query))
 
     for spare_request in (
-        _global_search_spare_part_queryset(user=user)
+        _global_search_spare_part_queryset(user=user, permissions=permissions)
         .filter(search_query)
-        .distinct()
-        .order_by('-updated_at')[:GLOBAL_SEARCH_TYPE_LIMIT]
+        .order_by('-updated_at')[:limit]
     ):
         part_names = [part.part_name for part in list(spare_request.spare_parts.all())[:2]]
         description = ' - '.join(filter(None, [
@@ -1302,14 +1384,13 @@ def _search_spare_part_requests(
             spare_request.get_status_display(),
             '، '.join(part_names),
         ]))
-        _append_global_result(
+        if not _append_global_result(
             results,
             'طلب قطع غيار',
             f"طلب قطع غيار #{spare_request.pk} - {spare_request.get_order_kind_display()}",
             description,
             reverse('spare_part_details', kwargs={'pk': spare_request.pk}),
-        )
-        if len(results) >= GLOBAL_SEARCH_TOTAL_LIMIT:
+        ):
             break
 
 
@@ -1318,36 +1399,46 @@ def _search_complete_reports(
     user: AbstractBaseUser | AnonymousUser,
     query: str,
     results: list[dict[str, str]],
+    permissions: JobTitlePermission | None = None,
 ) -> None:
+    limit = _search_result_limit(results)
+    if limit <= 0:
+        return
+    if (
+        not _has_search_role_permission(user=user, role_field='can_view_all_departments', permissions=permissions)
+        and getattr(user, 'profile', None) is None
+    ):
+        return
+
     search_query = (
         Q(complete_report__icontains=query)
         | Q(maintenance_request__description__icontains=query)
         | Q(maintenance_request__department__name__icontains=query)
         | Q(maintenance_request__department__floor__name__icontains=query)
         | Q(maintenance_request__department__floor__building__name__icontains=query)
-        | Q(status__in=_matching_choice_values(CompleteReport.report_statuses, query))
     )
+    matching_statuses = _matching_choice_values(CompleteReport.report_statuses, query)
+    if matching_statuses:
+        search_query |= Q(status__in=matching_statuses)
     if query.isdigit():
         search_query |= Q(pk=int(query)) | Q(maintenance_request_id=int(query))
 
     for report in (
-        _global_search_complete_report_queryset(user=user)
+        _global_search_complete_report_queryset(user=user, permissions=permissions)
         .filter(search_query)
-        .distinct()
-        .order_by('-updated_at')[:GLOBAL_SEARCH_TYPE_LIMIT]
+        .order_by('-updated_at')[:limit]
     ):
         description = ' - '.join(filter(None, [
             report.get_status_display(),
             _short_text(report.complete_report),
         ]))
-        _append_global_result(
+        if not _append_global_result(
             results,
             'تقرير إنجاز',
             f"تقرير إنجاز #{report.pk} - طلب صيانة #{report.maintenance_request_id}",
             description,
             reverse('request_maintenance_details', kwargs={'pk': report.maintenance_request_id}),
-        )
-        if len(results) >= GLOBAL_SEARCH_TOTAL_LIMIT:
+        ):
             break
 
 
@@ -1356,8 +1447,12 @@ def _search_employees(
     user: AbstractBaseUser | AnonymousUser,
     query: str,
     results: list[dict[str, str]],
+    permissions: JobTitlePermission | None = None,
 ) -> None:
-    if not _perm_user_has_role_permission(user, 'can_view_employees'):
+    if not _has_search_role_permission(user=user, role_field='can_view_employees', permissions=permissions):
+        return
+    limit = _search_result_limit(results)
+    if limit <= 0:
         return
 
     search_query = (
@@ -1373,25 +1468,46 @@ def _search_employees(
     if query.isdigit():
         search_query |= Q(pk=int(query))
 
+    queryset = User.objects.select_related(
+        'profile',
+        'profile__job_title',
+        'profile__managing_department',
+        'profile__managing_department__floor',
+        'profile__managing_department__floor__building',
+    ).only(
+        'id',
+        'first_name',
+        'last_name',
+        'username',
+        'is_active',
+        'profile__id',
+        'profile__job_title__id',
+        'profile__job_title__title_name',
+        'profile__managing_department__id',
+        'profile__managing_department__name',
+        'profile__managing_department__floor__id',
+        'profile__managing_department__floor__name',
+        'profile__managing_department__floor__building__id',
+        'profile__managing_department__floor__building__name',
+    )
+
     for employee in (
-        employee_queryset()
+        queryset
         .filter(search_query)
-        .distinct()
-        .order_by('first_name', 'last_name', 'username')[:GLOBAL_SEARCH_TYPE_LIMIT]
+        .order_by('first_name', 'last_name', 'username')[:limit]
     ):
         profile = getattr(employee, 'profile', None)
         job_title = profile.job_title.title_name if profile and profile.job_title else ''
         department = _department_location(profile.managing_department) if profile and profile.managing_department else ''
         status = 'نشط' if employee.is_active else 'غير نشط'
         description = ' - '.join(filter(None, [job_title, department, status]))
-        _append_global_result(
+        if not _append_global_result(
             results,
             'موظف',
             f"الموظف: {_display_name(employee)}",
             description,
             reverse('employee_detail', kwargs={'pk': employee.pk}),
-        )
-        if len(results) >= GLOBAL_SEARCH_TOTAL_LIMIT:
+        ):
             break
 
 
@@ -1400,19 +1516,27 @@ def _search_job_titles(
     user: AbstractBaseUser | AnonymousUser,
     query: str,
     results: list[dict[str, str]],
+    permissions: JobTitlePermission | None = None,
 ) -> None:
-    if not _perm_user_has_role_permission(user, 'can_view_job_titles'):
+    if not _has_search_role_permission(user=user, role_field='can_view_job_titles', permissions=permissions):
+        return
+    limit = _search_result_limit(results)
+    if limit <= 0:
         return
 
-    for job_title in JobTitle.objects.filter(title_name__icontains=query).order_by('title_name')[:GLOBAL_SEARCH_TYPE_LIMIT]:
-        _append_global_result(
+    for job_title in (
+        JobTitle.objects
+        .filter(title_name__icontains=query)
+        .only('id', 'title_name')
+        .order_by('title_name')[:limit]
+    ):
+        if not _append_global_result(
             results,
             'مسمى وظيفي',
             f"المسمى الوظيفي: {job_title.title_name}",
             '',
             reverse('job_title_detail', kwargs={'pk': job_title.pk}),
-        )
-        if len(results) >= GLOBAL_SEARCH_TOTAL_LIMIT:
+        ):
             break
 
 
@@ -1421,8 +1545,13 @@ def _search_organization(
     user: AbstractBaseUser | AnonymousUser,
     query: str,
     results: list[dict[str, str]],
+    permissions: JobTitlePermission | None = None,
 ) -> None:
-    if not _perm_user_has_role_permission(user, 'can_view_organization_structure'):
+    if not _has_search_role_permission(user=user, role_field='can_view_organization_structure', permissions=permissions):
+        return
+
+    dept_limit = _search_result_limit(results)
+    if dept_limit <= 0:
         return
 
     department_query = (
@@ -1432,46 +1561,63 @@ def _search_organization(
     )
     for department in (
         Department.objects.select_related('floor', 'floor__building')
+        .only(
+            'id',
+            'name',
+            'floor__id',
+            'floor__name',
+            'floor__building__id',
+            'floor__building__name',
+        )
         .filter(department_query)
-        .distinct()
-        .order_by('name')[:GLOBAL_SEARCH_TYPE_LIMIT]
+        .order_by('name')[:dept_limit]
     ):
-        _append_global_result(
+        if not _append_global_result(
             results,
             'قسم',
             f"القسم: {department.name}",
             _department_location(department),
             reverse('departments'),
-        )
-        if len(results) >= GLOBAL_SEARCH_TOTAL_LIMIT:
+        ):
             return
 
-    for building in Building.objects.filter(Q(name__icontains=query) | Q(description__icontains=query)).order_by('name')[:GLOBAL_SEARCH_TYPE_LIMIT]:
-        _append_global_result(
+    bldg_limit = _search_result_limit(results)
+    if bldg_limit <= 0:
+        return
+
+    for building in (
+        Building.objects
+        .filter(Q(name__icontains=query) | Q(description__icontains=query))
+        .only('id', 'name', 'description')
+        .order_by('name')[:bldg_limit]
+    ):
+        if not _append_global_result(
             results,
             'مبنى',
             f"المبنى: {building.name}",
             _short_text(building.description),
             reverse('buildings'),
-        )
-        if len(results) >= GLOBAL_SEARCH_TOTAL_LIMIT:
+        ):
             return
+
+    floor_limit = _search_result_limit(results)
+    if floor_limit <= 0:
+        return
 
     floor_query = Q(name__icontains=query) | Q(description__icontains=query) | Q(building__name__icontains=query)
     for floor in (
         Floor.objects.select_related('building')
+        .only('id', 'name', 'building__id', 'building__name')
         .filter(floor_query)
-        .distinct()
-        .order_by('building__name', 'name')[:GLOBAL_SEARCH_TYPE_LIMIT]
+        .order_by('building__name', 'name')[:floor_limit]
     ):
-        _append_global_result(
+        if not _append_global_result(
             results,
             'طابق',
             f"الطابق: {floor.name}",
             floor.building.name if floor.building_id else '',
             reverse('floors'),
-        )
-        if len(results) >= GLOBAL_SEARCH_TOTAL_LIMIT:
+        ):
             return
 
 
@@ -1485,18 +1631,22 @@ def global_search_results(
     if len(cleaned_query) < GLOBAL_SEARCH_MIN_LENGTH:
         return []
 
+    permissions = _resolve_search_permissions(user=user)
+    if permissions is None:
+        return []
+
     results: list[dict[str, str]] = []
-    _search_maintenance_requests(user=user, query=cleaned_query, results=results)
+    _search_maintenance_requests(user=user, query=cleaned_query, results=results, permissions=permissions)
     if len(results) < GLOBAL_SEARCH_TOTAL_LIMIT:
-        _search_spare_part_requests(user=user, query=cleaned_query, results=results)
+        _search_spare_part_requests(user=user, query=cleaned_query, results=results, permissions=permissions)
     if len(results) < GLOBAL_SEARCH_TOTAL_LIMIT:
-        _search_complete_reports(user=user, query=cleaned_query, results=results)
+        _search_complete_reports(user=user, query=cleaned_query, results=results, permissions=permissions)
     if len(results) < GLOBAL_SEARCH_TOTAL_LIMIT:
-        _search_employees(user=user, query=cleaned_query, results=results)
+        _search_employees(user=user, query=cleaned_query, results=results, permissions=permissions)
     if len(results) < GLOBAL_SEARCH_TOTAL_LIMIT:
-        _search_job_titles(user=user, query=cleaned_query, results=results)
+        _search_job_titles(user=user, query=cleaned_query, results=results, permissions=permissions)
     if len(results) < GLOBAL_SEARCH_TOTAL_LIMIT:
-        _search_organization(user=user, query=cleaned_query, results=results)
+        _search_organization(user=user, query=cleaned_query, results=results, permissions=permissions)
     return results
 
 

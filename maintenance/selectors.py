@@ -211,6 +211,8 @@ VALID_APPROVAL_MODES = (APPROVAL_MODE_NORMAL, APPROVAL_MODE_DELEGATED)
 SIDEBAR_COUNTS_CACHE_TTL = 45
 SIDEBAR_COUNTS_GLOBAL_VERSION_KEY = 'maintenance:sidebar_counts:version'
 SIDEBAR_COUNTS_USER_VERSION_KEY_PREFIX = 'maintenance:sidebar_counts:user_version'
+DASHBOARD_CONTEXT_CACHE_TTL = 90
+DASHBOARD_GLOBAL_VERSION_KEY = 'maintenance:dashboard:version'
 
 
 def _sidebar_user_version_key(user_id: int) -> str:
@@ -232,6 +234,11 @@ def invalidate_sidebar_counts(*, user_id: int | None = None) -> None:
         _bump_cache_version(SIDEBAR_COUNTS_GLOBAL_VERSION_KEY)
     else:
         _bump_cache_version(_sidebar_user_version_key(user_id))
+
+
+def invalidate_dashboard_cache() -> None:
+    """Bump dashboard context cache version globally."""
+    _bump_cache_version(DASHBOARD_GLOBAL_VERSION_KEY)
 
 
 class _ApprovalLookupContext:
@@ -3509,10 +3516,24 @@ def build_maintenance_dashboard_context(
         from_date=from_date,
         to_date=to_date,
     )
+    global_version = cache.get(DASHBOARD_GLOBAL_VERSION_KEY)
+    if global_version is None:
+        cache.add(DASHBOARD_GLOBAL_VERSION_KEY, 1, timeout=None)
+        global_version = cache.get(DASHBOARD_GLOBAL_VERSION_KEY) or 1
+    user_scope = f'u{user.pk}' if user and user.is_authenticated else 'anon'
+    cache_key = (
+        f'maintenance:dashboard:{user_scope}:'
+        f'{date_range["period"]}:{date_range["start_date"].isoformat()}:'
+        f'{date_range["end_date"].isoformat()}:v{global_version}'
+    )
+    cached_context = cache.get(cache_key)
+    if cached_context is not None:
+        return cached_context
+
     start_dt = date_range['start_dt']
     end_dt = date_range['end_dt']
     dashboard_querysets = get_dashboard_querysets(user=user)
-    return {
+    context = {
         'date_range': date_range,
         'dashboard_has_data': dashboard_has_visible_data(querysets=dashboard_querysets),
         'kpis': get_maintenance_kpis(
@@ -3557,6 +3578,8 @@ def build_maintenance_dashboard_context(
             querysets=dashboard_querysets,
         ),
     }
+    cache.set(cache_key, context, DASHBOARD_CONTEXT_CACHE_TTL)
+    return context
 
 
 __all__ = [
@@ -3677,6 +3700,7 @@ __all__ = [
     'get_visible_spare_part_requests',
     'get_workflow_max_order',
     'has_user_approval',
+    'invalidate_dashboard_cache',
     'invalidate_sidebar_counts',
     'is_workflow_complete',
     'latest_approval',

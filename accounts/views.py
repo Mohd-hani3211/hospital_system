@@ -1,9 +1,10 @@
+from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.mixins import LoginRequiredMixin, UserPassesTestMixin
 from django.contrib.auth.models import User
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.http import FileResponse, Http404, JsonResponse
+from django.http import FileResponse, Http404, HttpResponse, JsonResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.utils.http import url_has_allowed_host_and_scheme
@@ -294,6 +295,11 @@ def download_backup(request, filename):
     if backup_path is None:
         raise Http404("النسخة الاحتياطية غير موجودة.")
     content_type = 'application/octet-stream' if backup_path.name.endswith('.enc') else 'application/json'
+    if getattr(settings, 'USE_NGINX_X_ACCEL_REDIRECT', False):
+        response = HttpResponse(content_type=content_type)
+        response['X-Accel-Redirect'] = f'/protected_backups/{backup_path.name}'
+        response['Content-Disposition'] = f'attachment; filename="{backup_path.name}"'
+        return response
     return FileResponse(
         backup_path.open('rb'),
         as_attachment=True,
