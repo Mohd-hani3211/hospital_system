@@ -41,7 +41,7 @@ services:
 
   init-db:
     build: .
-    image: servicing-web:v1.0
+    image: servicing-web:v1.1
     container_name: servicing_init_db
     env_file:
       - .env
