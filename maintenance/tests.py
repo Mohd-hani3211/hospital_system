@@ -1442,6 +1442,178 @@ class MaintenanceServicesTests(MaintenanceTestMixin, TestCase):
         self.assertEqual(req.status, 'assigned')
 
 
+class Phase1IdempotencyTests(MaintenanceTestMixin, TestCase):
+    def setUp(self):
+        cache.set('licensing:system_status:valid', True, timeout=7200)
+        self.init_maintenance_fixtures()
+
+    def tearDown(self):
+        cache.delete('licensing:system_status:valid')
+
+    def test_duplicate_create_key_creates_one_record_audit_and_notifications(self):
+        from maintenance import idempotency
+
+        self.client.force_login(self.dept_manager)
+        payload = {
+            'description': 'Idempotent MRI fan fault',
+            'required_specialty': self.specialty.pk,
+            'priority': 'high',
+            '_idempotency_key': '550e8400-e29b-41d4-a716-446655440000',
+        }
+        first = self.client.post(reverse('request_create'), payload)
+        self.assertEqual(first.status_code, 302)
+        created = MaintenanceRequest.objects.get(description='Idempotent MRI fan fault')
+
+        audit_count = AuditLog.objects.filter(
+            model_name='MaintenanceRequest',
+            object_id=str(created.pk),
+            action_type=AuditLog.ACTION_CREATE,
+        ).count()
+        notification_count = Notification.objects.count()
+
+        second = self.client.post(reverse('request_create'), payload)
+        self.assertEqual(second.status_code, 302)
+
+        self.assertEqual(
+            MaintenanceRequest.objects.filter(description='Idempotent MRI fan fault').count(),
+            1,
+        )
+        self.assertEqual(
+            AuditLog.objects.filter(
+                model_name='MaintenanceRequest',
+                object_id=str(created.pk),
+                action_type=AuditLog.ACTION_CREATE,
+            ).count(),
+            audit_count,
+        )
+        self.assertEqual(Notification.objects.count(), notification_count)
+
+    def test_concurrent_http_duplicate_returns_conflict_without_create(self):
+        from maintenance import idempotency
+
+        self.client.force_login(self.dept_manager)
+        raw_key = '550e8400-e29b-41d4-a716-446655440099'
+        cache_key = idempotency.build_idempotency_cache_key(
+            route='maintenance_request_create',
+            user_id=self.dept_manager.pk,
+            object_id='create',
+            idempotency_key=raw_key,
+            action_mode='create',
+        )
+        cache.delete(cache_key)
+        state = idempotency.begin_idempotency(cache_key=cache_key)
+        self.assertEqual(state['outcome'], 'acquired')
+
+        response = self.client.post(
+            reverse('request_create'),
+            {
+                'description': 'Concurrent conflict test',
+                'required_specialty': self.specialty.pk,
+                'priority': 'high',
+                '_idempotency_key': raw_key,
+            },
+        )
+        self.assertEqual(response.status_code, 409)
+        self.assertFalse(
+            MaintenanceRequest.objects.filter(description='Concurrent conflict test').exists()
+        )
+        cache.delete(cache_key)
+
+    def test_processing_lock_and_completed_replay_are_clean(self):
+        from maintenance import idempotency
+
+        key = idempotency.build_idempotency_cache_key(
+            route='maintenance_request_create',
+            user_id=10,
+            object_id='create',
+            idempotency_key='550e8400-e29b-41d4-a716-446655440001',
+            action_mode='create',
+        )
+        cache.delete(key)
+        first = idempotency.begin_idempotency(cache_key=key)
+        second = idempotency.begin_idempotency(cache_key=key)
+        self.assertEqual(first['outcome'], 'acquired')
+        self.assertEqual(second['outcome'], 'processing')
+
+        idempotency.complete_idempotency(
+            cache_key=key,
+            status=302,
+            redirect_url='/maintenance/requests/',
+            object_id=123,
+            safe_message='تمت العملية بنجاح.',
+        )
+        replay = idempotency.begin_idempotency(cache_key=key)
+        self.assertEqual(replay['outcome'], 'completed')
+        self.assertEqual(replay['payload']['object_id'], 123)
+        cache.delete(key)
+
+    def test_idempotency_keys_are_isolated_by_user_object_and_action_mode(self):
+        from maintenance import idempotency
+
+        raw_key = '550e8400-e29b-41d4-a716-446655440002'
+        user_a_create = idempotency.build_idempotency_cache_key(
+            route='maintenance_request_create',
+            user_id=21,
+            object_id='create',
+            idempotency_key=raw_key,
+            action_mode='create',
+        )
+        user_b_create = idempotency.build_idempotency_cache_key(
+            route='maintenance_request_create',
+            user_id=22,
+            object_id='create',
+            idempotency_key=raw_key,
+            action_mode='create',
+        )
+        object_b = idempotency.build_idempotency_cache_key(
+            route='maintenance_request_update',
+            user_id=21,
+            object_id=99,
+            idempotency_key=raw_key,
+            action_mode='update',
+        )
+        delegated = idempotency.build_idempotency_cache_key(
+            route='spare_part_request_action',
+            user_id=21,
+            object_id=99,
+            idempotency_key=raw_key,
+            action_mode='delegated',
+        )
+        normal = idempotency.build_idempotency_cache_key(
+            route='spare_part_request_action',
+            user_id=21,
+            object_id=99,
+            idempotency_key=raw_key,
+            action_mode='normal',
+        )
+        self.assertEqual(len({user_a_create, user_b_create, object_b, delegated, normal}), 5)
+
+    def test_invalid_and_oversized_idempotency_keys_are_rejected(self):
+        from maintenance import idempotency
+
+        with self.assertRaises(idempotency.InvalidIdempotencyKey):
+            idempotency.validate_idempotency_key('short')
+        with self.assertRaises(idempotency.InvalidIdempotencyKey):
+            idempotency.validate_idempotency_key('a' * 129)
+        with self.assertRaises(idempotency.InvalidIdempotencyKey):
+            idempotency.validate_idempotency_key('key with spaces and !')
+
+        self.client.force_login(self.dept_manager)
+        response = self.client.post(
+            reverse('request_create'),
+            {
+                'description': 'Invalid key test',
+                'required_specialty': self.specialty.pk,
+                'priority': 'high',
+                '_idempotency_key': 'short',
+            },
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(
+            MaintenanceRequest.objects.filter(description='Invalid key test').exists()
+        )
+
+
 class MaintenanceViewsTests(MaintenanceTestMixin, TestCase):
     def setUp(self):
         cache.set('licensing:system_status:valid', True, timeout=7200)

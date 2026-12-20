@@ -331,7 +331,7 @@
                         {% endif %}
 
                         {% if part_request.can_mark_parts_available %}
-                            <form action="{% url 'spare_part_acceptance' part_request.pk %}" method="POST" class="mt-auto">
+                            <form action="{% url 'spare_part_acceptance' part_request.pk %}" method="POST" class="mt-auto" data-draft-save="true" id="mark-available-{{ part_request.pk }}">
                                 {% csrf_token %}
                                 <input type="hidden" name="action" value="mark_available">
                                 <button type="submit" class="btn btn-primary btn-sm btn-block">

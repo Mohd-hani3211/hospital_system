@@ -45,3 +45,42 @@ class FormLoadingAssetsAndTemplatesTests(TestCase):
         template_path = Path(settings.BASE_DIR) / "templates" / "licensing" / "request.html"
         content = template_path.read_text(encoding="utf-8")
         self.assertIn('data-no-loading="true"', content)
+
+    def test_phase1_form_loading_injects_idempotency_and_drafts_without_login_drafts(self):
+        script_path = Path(settings.BASE_DIR) / "static" / "js" / "form-loading.js"
+        content = script_path.read_text(encoding="utf-8")
+        self.assertIn("_idempotency_key", content)
+        self.assertIn("window.ServicingFormLock", content)
+        self.assertIn("hmms:draft:", content)
+        self.assertIn("تم استعادة مسودة غير محفوظة", content)
+        self.assertIn("csrfmiddlewaretoken", content)
+        self.assertIn("type !== \"file\"", content)
+        self.assertIn("isLoginForm(form)", content)
+
+        login_template = (
+            Path(settings.BASE_DIR) / "accounts" / "templates" / "login.html"
+        ).read_text(encoding="utf-8")
+        self.assertNotIn('data-draft-save="true"', login_template)
+
+    def test_phase1_asset_versions_and_opt_in_draft_templates(self):
+        base_template = (Path(settings.BASE_DIR) / "templates" / "base.html").read_text(encoding="utf-8")
+        login_template = (
+            Path(settings.BASE_DIR) / "accounts" / "templates" / "login.html"
+        ).read_text(encoding="utf-8")
+        for template in (base_template, login_template):
+            self.assertIn("js/form-loading.js", template)
+            self.assertIn("js/network-resilience.js", template)
+            self.assertIn("js/pwa.js", template)
+            self.assertIn("css/hospital-theme.css", template)
+            self.assertIn("v={{ STATIC_ASSET_VERSION }}", template)
+
+        details_template = (
+            Path(settings.BASE_DIR) / "maintenance" / "templates" /
+            "request_maintenance_details.html"
+        ).read_text(encoding="utf-8")
+        list_template = (
+            Path(settings.BASE_DIR) / "maintenance" / "templates" /
+            "requests_maintenance_list.html"
+        ).read_text(encoding="utf-8")
+        self.assertIn('data-draft-save="true"', details_template)
+        self.assertIn('data-draft-save="true"', list_template)

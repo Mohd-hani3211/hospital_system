@@ -37,6 +37,7 @@ def system_settings(request):
     context = {
         'system_settings': cached_settings,
         'system_version': getattr(settings, 'SYSTEM_VERSION', '1.0'),
+        'STATIC_ASSET_VERSION': getattr(settings, 'STATIC_ASSET_VERSION', '1'),
     }
     if request.user.is_authenticated:
         context['effective_permissions'] = get_effective_permissions(request.user)

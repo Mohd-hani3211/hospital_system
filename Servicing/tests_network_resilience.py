@@ -36,11 +36,7 @@ class NetworkResilienceAssetsAndTemplatesTests(TestCase):
         self.assertIn("stopImmediatePropagation", content)
         self.assertIn("6000", content)
         self.assertIn("25000", content)
-        self.assertIn("dataset.submitting", content)
-        self.assertIn("data-submitter-clone", content)
-        self.assertIn("wasDisabled", content)
-        self.assertIn("is-loading", content)
-        self.assertIn("aria-busy", content)
+        self.assertIn("window.ServicingFormLock.unlock", content)
 
         # Online/offline banner & connection quality check
         self.assertIn("connection-status-banner", content)
@@ -107,7 +103,7 @@ class NetworkResilienceAssetsAndTemplatesTests(TestCase):
         self.assertTrue(sw_path.exists())
         content = sw_path.read_text(encoding="utf-8")
 
-        self.assertIn("servicing-static-v2", content)
+        self.assertIn("servicing-static-v3", content)
         self.assertIn("AbortController", content)
         self.assertIn("18000", content)
         self.assertIn("/offline/", content)
@@ -147,3 +143,29 @@ class NetworkResilienceAssetsAndTemplatesTests(TestCase):
             "image/svg+xml",
         ):
             self.assertIn(mime_type, content)
+
+    def test_phase1_retry_guard_and_shared_unlock_boundaries_exist(self):
+        network_path = Path(settings.BASE_DIR) / "static" / "js" / "network-resilience.js"
+        network_content = network_path.read_text(encoding="utf-8")
+        self.assertIn("X-Idempotency-Key", network_content)
+        self.assertIn("Math.pow(2, attemptIndex)", network_content)
+        self.assertIn("Math.random()", network_content)
+        self.assertIn("attemptIndex < 3", network_content)
+        self.assertIn("response.status >= 500", network_content)
+        self.assertIn("response.status !== 409", network_content)
+        self.assertIn("window.ServicingFormLock.unlock", network_content)
+
+        form_loading_path = Path(settings.BASE_DIR) / "static" / "js" / "form-loading.js"
+        form_loading_content = form_loading_path.read_text(encoding="utf-8")
+        self.assertIn("window.ServicingFormLock", form_loading_content)
+        self.assertIn("unlock: unlockForm", form_loading_content)
+
+    def test_phase1_pwa_cache_name_and_logout_draft_cleanup_exist(self):
+        sw_path = Path(settings.BASE_DIR) / "templates" / "pwa" / "sw.js"
+        sw_content = sw_path.read_text(encoding="utf-8")
+        self.assertIn("servicing-static-v3", sw_content)
+
+        pwa_path = Path(settings.BASE_DIR) / "static" / "js" / "pwa.js"
+        pwa_content = pwa_path.read_text(encoding="utf-8")
+        self.assertIn("hmms:draft:", pwa_content)
+        self.assertIn("clearSavedFormDrafts", pwa_content)

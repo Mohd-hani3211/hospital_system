@@ -1352,6 +1352,41 @@ body.sidebar-mini .hospital-messages {
   }
 }
 
+.draft-restored-banner {
+  position: fixed;
+  bottom: 18px;
+  left: 18px;
+  z-index: 1080;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  direction: rtl;
+  max-width: calc(100vw - 36px);
+  padding: 9px 12px;
+  border: 1px solid #A7D8D2;
+  border-right: 4px solid #0F766E;
+  border-radius: 10px;
+  background: rgba(240, 253, 250, 0.98);
+  color: #115E59;
+  box-shadow: 0 10px 24px rgba(15, 118, 110, 0.16);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.draft-restored-banner .draft-clear-button {
+  border: 0;
+  border-radius: 6px;
+  background: #0F766E;
+  color: #FFFFFF;
+  padding: 6px 10px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.notification-read-optimistic {
+  transition: opacity 0.15s ease;
+}
+
 /* Login Page */
 .hospital-login-page {
   min-height: 100vh;

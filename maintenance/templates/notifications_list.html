@@ -28,7 +28,7 @@
       </div>
 
       {% for notification in notifications %}
-        <div class="notification-row {% if not notification.is_read %}unread{% endif %} p-3">
+        <div class="notification-row {% if not notification.is_read %}unread{% endif %} p-3" data-notification-row>
           <div class="row align-items-center">
             <div class="col-12 col-lg-8 mb-2 mb-lg-0">
               <a href="{% url 'notification_redirect' notification.pk %}" class="notification-title d-block text-break">
@@ -41,7 +41,7 @@
             </div>
             <div class="col-12 col-lg-2 d-flex flex-wrap justify-content-start justify-content-lg-end gap-2">
               {% if not notification.is_read %}
-                <form method="post" action="{% url 'mark_notification_as_read' notification.pk %}" class="d-inline">
+                <form method="post" action="{% url 'mark_notification_as_read' notification.pk %}" class="d-inline" data-optimistic-notification="true">
                   {% csrf_token %}
                   <button type="submit" class="btn btn-sm btn-success">
                     <i class="material-icons align-middle ml-1" aria-hidden="true">done</i>

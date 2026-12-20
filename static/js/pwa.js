@@ -61,6 +61,23 @@
     if (!("serviceWorker" in navigator)) {
       return;
     }
+
+    function clearSavedFormDrafts() {
+      try {
+        var keys = [];
+        for (var i = 0; i < window.sessionStorage.length; i += 1) {
+          var key = window.sessionStorage.key(i);
+          if (key && key.indexOf("hmms:draft:") === 0) {
+            keys.push(key);
+          }
+        }
+        keys.forEach(function (key) {
+          window.sessionStorage.removeItem(key);
+        });
+      } catch (e) {
+        // SessionStorage may be unavailable in restricted browsing modes.
+      }
+    }
     try {
       var message = { type: "CLEAR_CACHES" };
       if (navigator.serviceWorker.controller) {
@@ -311,6 +328,7 @@
         actionAttr.toLowerCase().indexOf("logout") !== -1 ||
         actionProp.toLowerCase().indexOf("logout") !== -1
       ) {
+        clearSavedFormDrafts();
         clearServiceWorkerCaches();
       }
     });

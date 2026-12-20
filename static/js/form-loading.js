@@ -3,6 +3,70 @@
 
   var BAR_ID = "global-loading-bar";
   var SUBMIT_SELECTOR = 'button[type="submit"], input[type="submit"], button:not([type])';
+  var DRAFT_PREFIX = "hmms:draft:";
+  var DRAFT_DEBOUNCE_MS = 300;
+  var draftTimers = new WeakMap();
+
+  function createUuid() {
+    if (window.crypto && typeof window.crypto.randomUUID === "function") {
+      return window.crypto.randomUUID();
+    }
+    return "id-" + Date.now().toString(36) + "-" +
+      Math.random().toString(36).slice(2, 14) + "-" +
+      Math.random().toString(36).slice(2, 14);
+  }
+
+  function injectIdempotencyKey(form, forceNewKey) {
+    if (!form || form.tagName !== "FORM") {
+      return;
+    }
+    if ((form.getAttribute("method") || "get").toLowerCase() !== "post") {
+      return;
+    }
+    if (form.classList.contains("login-card") || isLoginForm(form)) {
+      return;
+    }
+    var existing = form.querySelector('input[name="_idempotency_key"]');
+    if (!existing) {
+      existing = document.createElement("input");
+      existing.type = "hidden";
+      existing.name = "_idempotency_key";
+      form.appendChild(existing);
+    }
+    if (forceNewKey || !existing.value) {
+      existing.value = createUuid();
+    }
+  }
+
+  function injectAllIdempotencyKeys() {
+    document.querySelectorAll('form[method="post"], form[method="POST"]').forEach(function (form) {
+      injectIdempotencyKey(form, true);
+    });
+  }
+
+  function unlockForm(form) {
+    if (!form) {
+      return;
+    }
+    delete form.dataset.submitting;
+    form.querySelectorAll('input[data-submitter-clone="true"]').forEach(function (clone) {
+      clone.remove();
+    });
+    form.querySelectorAll(SUBMIT_SELECTOR).forEach(function (btn) {
+      if (btn.dataset.wasDisabled !== "true") {
+        btn.disabled = false;
+      }
+      delete btn.dataset.wasDisabled;
+      btn.classList.remove("is-loading");
+      btn.removeAttribute("aria-busy");
+      restoreElementContent(btn);
+    });
+    hideLoadingBar();
+  }
+
+  window.ServicingFormLock = Object.freeze({
+    unlock: unlockForm
+  });
 
   function getOrCreateLoadingBar() {
     var bar = document.getElementById(BAR_ID);
@@ -96,6 +160,165 @@
     }
   }
 
+  function getDraftScope(form) {
+    if (!form || form.getAttribute("data-draft-save") !== "true") {
+      return null;
+    }
+    if (isLoginForm(form) || form.classList.contains("login-card")) {
+      return null;
+    }
+    var body = document.body;
+    var userId = form.dataset.userId || (body ? body.dataset.userId : "");
+    if (!userId || userId === "anon") {
+      return null;
+    }
+    var formName = form.id || form.getAttribute("name") || form.getAttribute("action") || "form";
+    return DRAFT_PREFIX + userId + ":" + encodeURIComponent(window.location.pathname) + ":" + encodeURIComponent(formName);
+  }
+
+  function isDraftField(field) {
+    if (!field || !field.name) {
+      return false;
+    }
+    var excludedNames = {
+      "password": true,
+      "csrfmiddlewaretoken": true,
+      "_idempotency_key": true,
+      "approval_mode": true
+    };
+    if (excludedNames[field.name]) {
+      return false;
+    }
+    return (
+      field.tagName === "TEXTAREA" ||
+      ((field.tagName === "INPUT" || field.tagName === "SELECT") &&
+        field.type !== "password" &&
+        field.type !== "hidden" &&
+        field.type !== "file" &&
+        field.type !== "checkbox" &&
+        field.type !== "radio")
+    );
+  }
+
+  function collectDraft(form) {
+    var payload = {};
+    Array.prototype.forEach.call(form.elements, function (field) {
+      if (isDraftField(field) && field.name) {
+        payload[field.name] = field.value;
+      }
+    });
+    return payload;
+  }
+
+  function saveDraft(form) {
+    var scope = getDraftScope(form);
+    if (!scope) {
+      return;
+    }
+    try {
+      var payload = collectDraft(form);
+      if (!Object.keys(payload).length) {
+        window.sessionStorage.removeItem(scope);
+        return;
+      }
+      window.sessionStorage.setItem(scope, JSON.stringify({
+        savedAt: Date.now(),
+        fields: payload
+      }));
+    } catch (error) {
+      // Restricted sessionStorage must never block form submission.
+    }
+  }
+
+  function clearDraft(form) {
+    var scope = getDraftScope(form);
+    if (!scope) {
+      return;
+    }
+    try {
+      window.sessionStorage.removeItem(scope);
+    } catch (error) {
+      // Ignore restricted sessionStorage.
+    }
+  }
+
+  function restoreDraft(form) {
+    var scope = getDraftScope(form);
+    if (!scope) {
+      return;
+    }
+    var raw = null;
+    try {
+      raw = window.sessionStorage.getItem(scope);
+    } catch (error) {
+      return;
+    }
+    if (!raw) {
+      return;
+    }
+    var saved = null;
+    try {
+      saved = JSON.parse(raw);
+    } catch (error) {
+      clearDraft(form);
+      return;
+    }
+    if (!saved || !saved.fields) {
+      clearDraft(form);
+      return;
+    }
+    var restored = false;
+    Object.keys(saved.fields).forEach(function (name) {
+      Array.prototype.forEach.call(form.elements, function (field) {
+        if (field.name === name && isDraftField(field) && field.value === "") {
+          field.value = saved.fields[name];
+          restored = true;
+        }
+      });
+    });
+    if (restored) {
+      showDraftRestoreBanner(form);
+    }
+  }
+
+  function showDraftRestoreBanner(form) {
+    if (document.getElementById("draft-restored-banner")) {
+      return;
+    }
+    var banner = document.createElement("div");
+    banner.id = "draft-restored-banner";
+    banner.className = "draft-restored-banner";
+    banner.setAttribute("dir", "rtl");
+    banner.setAttribute("role", "status");
+    banner.innerHTML =
+      '<span>تم استعادة مسودة غير محفوظة</span>' +
+      '<button type="button" class="draft-clear-button">مسح المسودة</button>';
+    banner.querySelector("button").addEventListener("click", function () {
+      clearDraft(form);
+      banner.remove();
+    });
+    document.body.appendChild(banner);
+  }
+
+  function handleDraftInput(event) {
+    var form = event.target && event.target.closest ? event.target.closest("form") : null;
+    if (!form || form.getAttribute("data-draft-save") !== "true" || !isDraftField(event.target)) {
+      return;
+    }
+    if (draftTimers.has(form)) {
+      window.clearTimeout(draftTimers.get(form));
+    }
+    var timer = window.setTimeout(function () {
+      saveDraft(form);
+      draftTimers.delete(form);
+    }, DRAFT_DEBOUNCE_MS);
+    draftTimers.set(form, timer);
+  }
+
+  window.ServicingDrafts = Object.freeze({
+    clear: clearDraft
+  });
+
   function resetAllLoadingStates() {
     document.querySelectorAll('form[data-submitting="true"]').forEach(function (form) {
       delete form.dataset.submitting;
@@ -123,6 +346,8 @@
     });
 
     hideLoadingBar();
+    injectAllIdempotencyKeys();
+    document.querySelectorAll('form[data-draft-save="true"]').forEach(restoreDraft);
   }
 
   function handleFormSubmit(event) {
@@ -152,6 +377,9 @@
     if (!form.noValidate && typeof form.checkValidity === "function" && !form.checkValidity()) {
       return;
     }
+
+    clearDraft(form);
+    injectIdempotencyKey(form);
 
     var submitter = event.submitter || null;
     if (!submitter && document.activeElement && form.contains(document.activeElement)) {
@@ -222,5 +450,9 @@
 
   document.addEventListener("submit", handleFormSubmit);
   document.addEventListener("click", handleLoadingLinkClick);
+  document.addEventListener("input", handleDraftInput);
+  document.addEventListener("change", handleDraftInput);
   window.addEventListener("pageshow", resetAllLoadingStates);
+  injectAllIdempotencyKeys();
+  document.querySelectorAll('form[data-draft-save="true"]').forEach(restoreDraft);
 })();

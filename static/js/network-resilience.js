@@ -161,20 +161,11 @@
     if (!form) {
       return;
     }
-    delete form.dataset.submitting;
-    form.querySelectorAll('input[data-submitter-clone="true"]').forEach(function (clone) {
-      clone.remove();
-    });
-    form.querySelectorAll(SUBMIT_SELECTOR).forEach(function (btn) {
-      if (btn.dataset.wasDisabled !== "true") {
-        btn.disabled = false;
-      }
-      delete btn.dataset.wasDisabled;
-      btn.classList.remove("is-loading");
-      btn.removeAttribute("aria-busy");
-      restoreElementContent(btn);
-    });
-    hideLoadingBar();
+    if (window.ServicingFormLock && typeof window.ServicingFormLock.unlock === "function") {
+      window.ServicingFormLock.unlock(form);
+      return;
+    }
+    // form-loading.js is the sole owner; this fallback is intentionally inert.
   }
 
   function shouldHandleNavigationClick(event) {
@@ -365,6 +356,70 @@
       showSlowConnectionIfNeeded();
     }
 
+    function handleOptimisticNotificationSubmit(event) {
+      var form = event.target;
+      if (!form || form.tagName !== "FORM") {
+        return;
+      }
+      var row = form.getAttribute("data-optimistic-notification") === "true"
+        ? form.closest("[data-notification-row]")
+        : null;
+      if (!row) {
+        return;
+      }
+
+      event.preventDefault();
+      var originalHtml = row.innerHTML;
+      row.classList.add("notification-read-optimistic");
+      row.style.opacity = "0.55";
+
+      var csrfInput = form.querySelector('input[name="csrfmiddlewaretoken"]');
+      var idempotencyInput = form.querySelector('input[name="_idempotency_key"]');
+      var headers = {
+        "Accept": "application/json",
+        "X-Requested-With": "XMLHttpRequest"
+      };
+      if (csrfInput) {
+        headers["X-CSRFToken"] = csrfInput.value;
+      }
+      if (idempotencyInput && idempotencyInput.value) {
+        headers["X-Idempotency-Key"] = idempotencyInput.value;
+      }
+
+      var fetchFn = typeof window.servicingFetch === "function" ? window.servicingFetch : fetch;
+      fetchFn(form.action, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: headers,
+        body: new URLSearchParams(new FormData(form))
+      }).then(function (response) {
+        if (!response.ok) {
+          throw new Error("Notification update failed");
+        }
+        if (row.querySelector(".notification")) {
+          row.querySelector(".notification").remove();
+        }
+        row.classList.remove("notification-read-optimistic");
+        row.style.opacity = "";
+        try {
+          var badge = document.querySelector(".hospital-navbar-actions .notification");
+          if (badge) {
+            var count = Math.max(0, parseInt(badge.textContent, 10) - 1);
+            if (count > 0) {
+              badge.textContent = String(count);
+            } else {
+              badge.remove();
+            }
+          }
+        } catch (error) {}
+      }).catch(function () {
+        row.innerHTML = originalHtml;
+        row.classList.remove("notification-read-optimistic");
+        row.style.opacity = "";
+        showToast("تعذر تحديث الإشعار. لم يتم تغيير الحالة.", "error", 6000);
+      });
+    }
+
     var conn = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
     if (conn && typeof conn.addEventListener === "function") {
       conn.addEventListener("change", function () {
@@ -389,60 +444,104 @@
     delete opts.timeoutMs;
 
     var callerSignal = opts.signal || null;
-    var controller = new AbortController();
-    var timedOut = false;
-    var timer = null;
+    var method = String(opts.method || "GET").toUpperCase();
+    var headers = opts.headers || {};
+    var idempotencyKey = headers["X-Idempotency-Key"] ||
+      (headers instanceof Headers ? headers.get("X-Idempotency-Key") : "");
 
-    function onCallerAbort() {
-      controller.abort(callerSignal.reason);
+    function isRetryAllowed() {
+      return method === "GET" || (method === "POST" && Boolean(idempotencyKey));
     }
 
-    if (callerSignal) {
-      if (callerSignal.aborted) {
-        onCallerAbort();
-      } else {
+    function wait(ms) {
+      return new Promise(function (resolve) {
+        window.setTimeout(resolve, ms);
+      });
+    }
+
+    function attempt(attemptIndex) {
+      if (callerSignal && callerSignal.aborted) {
+        return Promise.reject(callerSignal.reason || new DOMException("Aborted", "AbortError"));
+      }
+
+      var controller = new AbortController();
+      var timedOut = false;
+      var timer = null;
+
+      function onCallerAbort() {
+        controller.abort(callerSignal.reason);
+      }
+
+      if (callerSignal) {
         callerSignal.addEventListener("abort", onCallerAbort, { once: true });
       }
-    }
-
-    if (!controller.signal.aborted) {
       timer = window.setTimeout(function () {
         timedOut = true;
         controller.abort();
       }, timeoutMs);
-    }
 
-    function cleanup() {
-      if (timer !== null) {
-        window.clearTimeout(timer);
-        timer = null;
-      }
-      if (callerSignal) {
-        callerSignal.removeEventListener("abort", onCallerAbort);
-      }
-    }
+      var attemptOptions = Object.assign({}, opts, { signal: controller.signal });
 
-    opts.signal = controller.signal;
-
-    return fetch(url, opts).then(
-      function (response) {
-        cleanup();
-        return response;
-      },
-      function (error) {
-        cleanup();
-        if (timedOut) {
-          var timeoutError = new Error("Request timed out after " + timeoutMs + "ms");
-          timeoutError.name = "TimeoutError";
-          timeoutError.isTimeout = true;
-          throw timeoutError;
+      return fetch(url, attemptOptions).then(
+        function (response) {
+          window.clearTimeout(timer);
+          callerSignal && callerSignal.removeEventListener("abort", onCallerAbort);
+          if (
+            isRetryAllowed() &&
+            attemptIndex < 3 &&
+            response.status !== 409 &&
+            (response.status === 408 ||
+              response.status === 429 ||
+              response.status >= 500)
+          ) {
+            var delay = (1000 * Math.pow(2, attemptIndex)) + Math.floor(Math.random() * 500);
+            return wait(delay).then(function () {
+              if (callerSignal && callerSignal.aborted) {
+                throw callerSignal.reason || new DOMException("Aborted", "AbortError");
+              }
+              return attempt(attemptIndex + 1);
+            });
+          }
+          return response;
+        },
+        function (error) {
+          window.clearTimeout(timer);
+          callerSignal && callerSignal.removeEventListener("abort", onCallerAbort);
+          if (callerSignal && callerSignal.aborted) {
+            throw callerSignal.reason || new DOMException("Aborted", "AbortError");
+          }
+          if (timedOut) {
+            if (isRetryAllowed() && attemptIndex < 3) {
+              var timeoutRetryDelay =
+                (1000 * Math.pow(2, attemptIndex)) + Math.floor(Math.random() * 500);
+              return wait(timeoutRetryDelay).then(function () {
+                return attempt(attemptIndex + 1);
+              });
+            }
+            var timeoutError = new Error("Request timed out after " + timeoutMs + "ms");
+            timeoutError.name = "TimeoutError";
+            timeoutError.isTimeout = true;
+            throw timeoutError;
+          }
+          if (isRetryAllowed() && attemptIndex < 3) {
+            var retryDelay = (1000 * Math.pow(2, attemptIndex)) + Math.floor(Math.random() * 500);
+            return wait(retryDelay).then(function () {
+              if (callerSignal && callerSignal.aborted) {
+                throw callerSignal.reason || new DOMException("Aborted", "AbortError");
+              }
+              return attempt(attemptIndex + 1);
+            });
+          }
+          throw error;
         }
-        throw error;
-      }
-    );
+      );
+    }
+
+    return attempt(0);
   };
 
   document.addEventListener("click", handleNavigationClick);
+  document.addEventListener("submit", handleOptimisticNotificationSubmit);
   document.addEventListener("submit", handleFormSubmitCapture, true);
   document.addEventListener("submit", handleFormSubmitBubble);
   window.addEventListener("pageshow", resetAllTransientFeedback);

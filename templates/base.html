@@ -41,11 +41,11 @@
   <link rel="stylesheet" href="{% static 'vendor/font-awesome/css/font-awesome.min.css' %}">
   <link href="{% static "css/material-dashboard.min.css" %}" rel="stylesheet" />
   <link href="{% static "css/my-css.css" %}" rel="stylesheet" />
-  <link href="{% static "css/hospital-theme.css" %}" rel="stylesheet" />
+  <link href="{% static "css/hospital-theme.css" %}?v={{ STATIC_ASSET_VERSION }}" rel="stylesheet" />
   <link href="{% static "css/global-search.css" %}" rel="stylesheet" />
 </head>
 
-<body class="hospital-app rtl">
+<body class="hospital-app rtl" data-user-id="{% if request.user.is_authenticated %}{{ request.user.pk }}{% else %}anon{% endif %}">
 
 
   <div class="wrapper">
@@ -282,11 +282,11 @@
 
   <!-- my js files -->
 
-  <script src="{% static 'js/network-resilience.js' %}" defer></script>
+  <script src="{% static 'js/network-resilience.js' %}?v={{ STATIC_ASSET_VERSION }}" defer></script>
   <script src="{% static "js/profile_admin.js" %}"></script>
   <script src="{% static "js/global-search.js" %}"></script>
-  <script src="{% static 'js/form-loading.js' %}" defer></script>
-  <script src="{% static 'js/pwa.js' %}" defer></script>
+  <script src="{% static 'js/form-loading.js' %}?v={{ STATIC_ASSET_VERSION }}" defer></script>
+  <script src="{% static 'js/pwa.js' %}?v={{ STATIC_ASSET_VERSION }}" defer></script>
 
 
 

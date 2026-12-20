@@ -810,7 +810,7 @@
                     </button>
                 </div>
                 
-                <form id="add-nr-maintenance-form" method="POST" action="{% url "request_create" %}">
+                <form id="add-nr-maintenance-form" method="POST" action="{% url "request_create" %}" data-draft-save="true">
                     {% csrf_token %}
                     
                     <div class="modal-body" style="padding: 24px;">

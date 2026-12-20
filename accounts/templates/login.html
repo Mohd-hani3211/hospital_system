@@ -24,7 +24,7 @@
   <link rel="stylesheet" type="text/css" href="{% static 'vendor/google-fonts/material-icons.css' %}" />
   <link rel="stylesheet" href="{% static 'vendor/font-awesome/css/font-awesome.min.css' %}">
   <link href="{% static 'css/material-dashboard.min.css' %}?v=2.1.0" rel="stylesheet" />
-  <link href="{% static 'css/hospital-theme.css' %}" rel="stylesheet" />
+  <link href="{% static 'css/hospital-theme.css' %}?v={{ STATIC_ASSET_VERSION }}" rel="stylesheet" />
 </head>
 
 <body class="hospital-login-page rtl">
@@ -189,9 +189,9 @@
   <script src="{% static 'js/core/bootstrap-material-design.min.js' %}"></script>
   <script src="{% static 'js/plugins/perfect-scrollbar.jquery.min.js' %}"></script>
   <script src="{% static 'js/material-dashboard.min.js' %}?v=2.1.0" type="text/javascript"></script>
-  <script src="{% static 'js/network-resilience.js' %}" defer></script>
-  <script src="{% static 'js/form-loading.js' %}" defer></script>
-  <script src="{% static 'js/pwa.js' %}" defer></script>
+  <script src="{% static 'js/network-resilience.js' %}?v={{ STATIC_ASSET_VERSION }}" defer></script>
+  <script src="{% static 'js/form-loading.js' %}?v={{ STATIC_ASSET_VERSION }}" defer></script>
+  <script src="{% static 'js/pwa.js' %}?v={{ STATIC_ASSET_VERSION }}" defer></script>
   <script>
     document.addEventListener("DOMContentLoaded", function() {
       document.querySelectorAll(".login-password-toggle").forEach(function(button) {

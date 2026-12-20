@@ -212,6 +212,10 @@ BACKUP_ENCRYPTION_KEY = os.environ.get('BACKUP_ENCRYPTION_KEY', '').strip()
 BACKUP_RETENTION_COUNT = int(os.environ.get('BACKUP_RETENTION_COUNT', '20'))
 USE_NGINX_X_ACCEL_REDIRECT = os.environ.get('USE_NGINX_X_ACCEL_REDIRECT', 'false').strip().lower() == 'true'
 SYSTEM_VERSION = os.environ.get('SYSTEM_VERSION', '1.0')
+STATIC_ASSET_VERSION = os.environ.get(
+    'STATIC_ASSET_VERSION',
+    '2026.12.21-phase1',
+).strip()
 
 DEVELOPER_PUBLIC_KEY = os.environ.get('DEVELOPER_PUBLIC_KEY', '').replace('\\n', '\n')
 DEVELOPER_PRIVATE_KEY = os.environ.get('DEVELOPER_PRIVATE_KEY', '').replace('\\n', '\n')

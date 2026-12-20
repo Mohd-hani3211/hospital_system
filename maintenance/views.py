@@ -3,6 +3,7 @@ from django.contrib.auth.decorators import login_required
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
+from django.http import HttpResponse, HttpResponseBadRequest, JsonResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse, reverse_lazy
 from django.views import View
@@ -10,6 +11,14 @@ from django.views.decorators.http import require_POST
 from django.views.generic import CreateView, DeleteView, DetailView, ListView, TemplateView, UpdateView
 
 from . import selectors, services
+from .idempotency import (
+    InvalidIdempotencyKey,
+    begin_idempotency,
+    build_idempotency_cache_key,
+    complete_idempotency,
+    release_idempotency,
+    replay_idempotency_response,
+)
 from .forms import MaintenanceRequestForm, SparePartRequestForm, SparePartsFormSet
 from .models import MaintenanceRequest, SparePartRequest
 from .selectors import (
@@ -281,6 +290,123 @@ def _attach_validation_error_to_form(form, error, *, skip_fields=()):
         form.add_error(None, msg)
 
 
+def _request_is_ajax(request):
+    return (
+        request.headers.get('X-Requested-With') == 'XMLHttpRequest'
+        or 'application/json' in request.headers.get('Accept', '')
+    )
+
+
+def _begin_mutation_idempotency(
+    request,
+    *,
+    route,
+    object_id,
+    action_mode='',
+):
+    raw_key = request.headers.get('X-Idempotency-Key') or request.POST.get('_idempotency_key')
+    if not raw_key:
+        return None, None
+    try:
+        cache_key = build_idempotency_cache_key(
+            route=route,
+            user_id=request.user.pk,
+            object_id=object_id,
+            idempotency_key=raw_key,
+            action_mode=action_mode,
+        )
+    except InvalidIdempotencyKey as error:
+        if _request_is_ajax(request):
+            return JsonResponse({'detail': str(error), 'code': 'invalid_idempotency_key'}, status=400), None
+        return HttpResponseBadRequest(str(error)), None
+
+    state = begin_idempotency(cache_key=cache_key)
+    if state['outcome'] == 'processing':
+        if _request_is_ajax(request):
+            return JsonResponse(
+                {'detail': 'يجري تنفيذ الطلب بالفعل. لا أعد إرسال الطلب.', 'code': 'processing'},
+                status=409,
+            ), None
+        return HttpResponse(
+            'يجري تنفيذ الطلب بالفعل. لا أعد إرسال النموذج.',
+            status=409,
+            content_type='text/plain; charset=utf-8',
+        ), None
+    if state['outcome'] == 'completed':
+        payload = state['payload']
+        if payload.get('safe_message'):
+            messages.success(request, payload['safe_message'])
+        return replay_idempotency_response(payload, is_ajax=_request_is_ajax(request)), None
+    return None, cache_key
+
+
+def _complete_mutation_idempotency(
+    *,
+    request,
+    cache_key,
+    response,
+    object_id,
+    safe_message='',
+):
+    if not cache_key:
+        return response
+    if 200 <= response.status_code < 400:
+        redirect_url = response.get('Location') or '/'
+        complete_idempotency(
+            cache_key=cache_key,
+            status=response.status_code,
+            redirect_url=redirect_url,
+            object_id=object_id,
+            safe_message=safe_message,
+        )
+    else:
+        release_idempotency(cache_key=cache_key)
+    return response
+
+
+def _run_mutation_idempotency(
+    request,
+    *,
+    route,
+    object_id,
+    action_mode='',
+    callback,
+):
+    idempotency_response, cache_key = _begin_mutation_idempotency(
+        request,
+        route=route,
+        object_id=object_id,
+        action_mode=action_mode,
+    )
+    if idempotency_response is not None:
+        return idempotency_response
+    if cache_key is None:
+        result = callback()
+        if isinstance(result, tuple):
+            return result[0]
+        return result
+    try:
+        result = callback()
+        if not isinstance(result, tuple) or len(result) < 2:
+            return result
+        response = result[0]
+        successful = bool(result[1])
+        safe_message = str(result[2] if len(result) > 2 else '')
+        if successful:
+            return _complete_mutation_idempotency(
+                request=request,
+                cache_key=cache_key,
+                response=response,
+                object_id=object_id,
+                safe_message=safe_message,
+            )
+        release_idempotency(cache_key=cache_key)
+        return response
+    except Exception:
+        release_idempotency(cache_key=cache_key)
+        raise
+
+
 def _redirect_after_maintenance_action(request, maintenance_request):
     if request.POST.get('next') == 'detail':
         return redirect('request_maintenance_details', pk=maintenance_request.pk)
@@ -434,13 +560,26 @@ def notifications_list(request):
 @require_POST
 def mark_notification_as_read(request, pk):
     notification = selectors.get_user_notification_or_404(user=request.user, pk=pk)
-    try:
-        services.mark_notification_as_read(notification=notification, actor=request.user)
-    except (ValidationError, PermissionDenied) as error:
-        messages.error(request, _validation_error_text(error))
-        return redirect('notifications_list')
-    messages.success(request, "تم تعليم الإشعار كمقروء.")
-    return redirect('notifications_list')
+
+    def mark_read():
+        try:
+            services.mark_notification_as_read(notification=notification, actor=request.user)
+        except (ValidationError, PermissionDenied) as error:
+            messages.error(request, _validation_error_text(error))
+            return redirect('notifications_list'), False, ''
+        if _request_is_ajax(request):
+            return JsonResponse({'status': 'ok', 'notification_id': notification.pk}), True, "تم تعليم الإشعار كمقروء."
+        messages.success(request, "تم تعليم الإشعار كمقروء.")
+        return redirect('notifications_list'), True, "تم تعليم الإشعار كمقروء."
+
+    response = _run_mutation_idempotency(
+        request,
+        route='notification_mark_read',
+        object_id=pk,
+        action_mode='mark_read',
+        callback=mark_read,
+    )
+    return response
 
 
 @login_required
@@ -725,25 +864,34 @@ class maintenanceRequestCreateView(LoginRequiredMixin, CreateView):
         return kwargs
 
     def form_valid(self, form):
-        try:
-            self.object = services.maintenance_request_create(
-                actor=self.request.user,
-                description=form.cleaned_data['description'],
-                required_specialty=form.cleaned_data['required_specialty'],
-                department=form.cleaned_data.get('department'),
-                priority=form.cleaned_data.get('priority', 'medium'),
-                request=self.request,
-            )
-        except ValidationError as error:
-            if hasattr(error, 'error_dict') and '__all__' in error.message_dict:
-                for msg in error.message_dict['__all__']:
-                    messages.error(self.request, msg)
-            _attach_validation_error_to_form(form, error, skip_fields=('__all__',))
-            return self.form_invalid(form)
-        except PermissionDenied as error:
-            messages.error(self.request, str(error))
-            return redirect(self.get_success_url())
-        return redirect(self.get_success_url())
+        def create_request():
+            try:
+                self.object = services.maintenance_request_create(
+                    actor=self.request.user,
+                    description=form.cleaned_data['description'],
+                    required_specialty=form.cleaned_data['required_specialty'],
+                    department=form.cleaned_data.get('department'),
+                    priority=form.cleaned_data.get('priority', 'medium'),
+                    request=self.request,
+                )
+            except ValidationError as error:
+                if hasattr(error, 'error_dict') and '__all__' in error.message_dict:
+                    for msg in error.message_dict['__all__']:
+                        messages.error(self.request, msg)
+                _attach_validation_error_to_form(form, error, skip_fields=('__all__',))
+                return self.form_invalid(form), False, ''
+            except PermissionDenied as error:
+                messages.error(self.request, str(error))
+                return redirect(self.get_success_url()), False, ''
+            return redirect(self.get_success_url()), True, "تم إنشاء طلب الصيانة بنجاح."
+
+        return _run_mutation_idempotency(
+            self.request,
+            route='maintenance_request_create',
+            object_id='create',
+            action_mode='create',
+            callback=create_request,
+        )
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
@@ -771,23 +919,34 @@ class maintenanceRequestEditView(OwnerOrPendingEditorRequiredMixin, UpdateView):
         return kwargs
 
     def form_valid(self, form):
-        try:
-            self.object = services.maintenance_request_update(
-                maintenance_request=self.get_object(),
-                actor=self.request.user,
-                description=form.cleaned_data['description'],
-                department=form.cleaned_data['department'],
-                required_specialty=form.cleaned_data['required_specialty'],
-                priority=form.cleaned_data['priority'],
-                request=self.request,
-            )
-        except ValidationError as error:
-            _attach_validation_error_to_form(form, error)
-            return self.form_invalid(form)
-        except PermissionDenied as error:
-            messages.error(self.request, str(error))
-            return redirect(self.get_success_url())
-        return redirect(self.get_success_url())
+        maintenance_request = self.get_object()
+
+        def update_request():
+            try:
+                self.object = services.maintenance_request_update(
+                    maintenance_request=maintenance_request,
+                    actor=self.request.user,
+                    description=form.cleaned_data['description'],
+                    department=form.cleaned_data['department'],
+                    required_specialty=form.cleaned_data['required_specialty'],
+                    priority=form.cleaned_data['priority'],
+                    request=self.request,
+                )
+            except ValidationError as error:
+                _attach_validation_error_to_form(form, error)
+                return self.form_invalid(form), False, ''
+            except PermissionDenied as error:
+                messages.error(self.request, str(error))
+                return redirect(self.get_success_url()), False, ''
+            return redirect(self.get_success_url()), True, "تم تعديل طلب الصيانة بنجاح."
+
+        return _run_mutation_idempotency(
+            self.request,
+            route='maintenance_request_update',
+            object_id=maintenance_request.pk,
+            action_mode='update',
+            callback=update_request,
+        )
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
@@ -808,17 +967,27 @@ class maintenanceRequestDeleteView(OwnerOrPendingEditorRequiredMixin, DeleteView
 
     def post(self, request, *args, **kwargs):
         self.object = self.get_object()
-        try:
-            services.maintenance_request_delete(
-                maintenance_request=self.object,
-                actor=request.user,
-                request=request,
-            )
-        except (ValidationError, PermissionDenied) as error:
-            messages.error(request, _validation_error_text(error))
-            return redirect(self.get_success_url())
-        messages.success(request, "تم حذف الطلب بنجاح")
-        return redirect(self.get_success_url())
+
+        def delete_request():
+            try:
+                services.maintenance_request_delete(
+                    maintenance_request=self.object,
+                    actor=request.user,
+                    request=request,
+                )
+            except (ValidationError, PermissionDenied) as error:
+                messages.error(request, _validation_error_text(error))
+                return redirect(self.get_success_url()), False, ''
+            messages.success(request, "تم حذف الطلب بنجاح")
+            return redirect(self.get_success_url()), True, "تم حذف الطلب بنجاح"
+
+        return _run_mutation_idempotency(
+            request,
+            route='maintenance_request_delete',
+            object_id=self.object.pk,
+            action_mode='delete',
+            callback=delete_request,
+        )
 
 
 class MaintenanceRequestApproveView(LoginRequiredMixin, View):
@@ -827,21 +996,29 @@ class MaintenanceRequestApproveView(LoginRequiredMixin, View):
             user=request.user,
             pk=pk,
         )
-        try:
-            maintenance_request = services.maintenance_request_approve(
-                maintenance_request=maintenance_request,
-                actor=request.user,
-                engineer_id=request.POST.get('assigned_to'),
-                request=request,
-            )
-        except (ValidationError, PermissionDenied) as error:
-            messages.error(request, _validation_error_text(error))
-            return _redirect_after_maintenance_action(request, maintenance_request)
-        messages.success(
+
+        def approve_request():
+            try:
+                approved_request = services.maintenance_request_approve(
+                    maintenance_request=maintenance_request,
+                    actor=request.user,
+                    engineer_id=request.POST.get('assigned_to'),
+                    request=request,
+                )
+            except (ValidationError, PermissionDenied) as error:
+                messages.error(request, _validation_error_text(error))
+                return _redirect_after_maintenance_action(request, maintenance_request), False, ''
+            safe_message = f"تم تعيين المهندس {approved_request.assigned_technician.user.first_name} بنجاح"
+            messages.success(request, safe_message)
+            return _redirect_after_maintenance_action(request, approved_request), True, safe_message
+
+        return _run_mutation_idempotency(
             request,
-            f"تم تعيين المهندس {maintenance_request.assigned_technician.user.first_name} بنجاح",
+            route='maintenance_request_approve',
+            object_id=pk,
+            action_mode='assign',
+            callback=approve_request,
         )
-        return _redirect_after_maintenance_action(request, maintenance_request)
 
 
 class MaintenanceRequestExcuteView(LoginRequiredMixin, View):
@@ -851,24 +1028,33 @@ class MaintenanceRequestExcuteView(LoginRequiredMixin, View):
             pk=pk,
         )
         action = request.POST.get('action', 'accept_assignment')
-        try:
-            maintenance_request = services.maintenance_request_execute_assignment(
-                maintenance_request=maintenance_request,
-                actor=request.user,
-                action=action,
-                request=request,
-            )
-        except (ValidationError, PermissionDenied) as error:
-            messages.error(request, _validation_error_text(error))
-            return _redirect_after_maintenance_action(request, maintenance_request)
-        if action == 'reject_assignment':
-            messages.warning(request, f"تم رفض تكليف طلب الصيانة {maintenance_request.id}")
-        else:
-            messages.success(
-                request,
-                f"تم قبول التكليف وبدء تنفيذ طلب الصيانة {maintenance_request.id} بنجاح",
-            )
-        return _redirect_after_maintenance_action(request, maintenance_request)
+
+        def execute_request():
+            try:
+                updated_request = services.maintenance_request_execute_assignment(
+                    maintenance_request=maintenance_request,
+                    actor=request.user,
+                    action=action,
+                    request=request,
+                )
+            except (ValidationError, PermissionDenied) as error:
+                messages.error(request, _validation_error_text(error))
+                return _redirect_after_maintenance_action(request, maintenance_request), False, ''
+            if action == 'reject_assignment':
+                safe_message = f"تم رفض تكليف طلب الصيانة {updated_request.id}"
+                messages.warning(request, safe_message)
+            else:
+                safe_message = f"تم قبول التكليف وبدء تنفيذ طلب الصيانة {updated_request.id} بنجاح"
+                messages.success(request, safe_message)
+            return _redirect_after_maintenance_action(request, updated_request), True, safe_message
+
+        return _run_mutation_idempotency(
+            request,
+            route='maintenance_request_execute',
+            object_id=pk,
+            action_mode=action,
+            callback=execute_request,
+        )
 
 
 class MaintenanceRequestRejectedView(LoginRequiredMixin, View):
@@ -877,21 +1063,31 @@ class MaintenanceRequestRejectedView(LoginRequiredMixin, View):
             user=request.user,
             pk=pk,
         )
-        try:
-            maintenance_request = services.maintenance_request_reject(
-                maintenance_request=maintenance_request,
-                actor=request.user,
-                cause=request.POST.get('cause', ''),
-                request=request,
-            )
-        except ValidationError as error:
-            messages.error(request, _validation_error_text(error))
-            return redirect('request_list')
-        except PermissionDenied as error:
-            messages.error(request, str(error))
-            return _redirect_after_maintenance_action(request, maintenance_request)
-        messages.success(request, "تم رفض الطلب بنجاح")
-        return _redirect_after_maintenance_action(request, maintenance_request)
+
+        def reject_request():
+            try:
+                rejected_request = services.maintenance_request_reject(
+                    maintenance_request=maintenance_request,
+                    actor=request.user,
+                    cause=request.POST.get('cause', ''),
+                    request=request,
+                )
+            except ValidationError as error:
+                messages.error(request, _validation_error_text(error))
+                return redirect('request_list'), False, ''
+            except PermissionDenied as error:
+                messages.error(request, str(error))
+                return _redirect_after_maintenance_action(request, maintenance_request), False, ''
+            messages.success(request, "تم رفض الطلب بنجاح")
+            return _redirect_after_maintenance_action(request, rejected_request), True, "تم رفض الطلب بنجاح"
+
+        return _run_mutation_idempotency(
+            request,
+            route='maintenance_request_reject',
+            object_id=pk,
+            action_mode='reject',
+            callback=reject_request,
+        )
 
 
 class MaintenanceRequestCompleteView(LoginRequiredMixin, View):
@@ -907,52 +1103,64 @@ class MaintenanceRequestCompleteView(LoginRequiredMixin, View):
             'submit_report' if has_report_submission else 'approve_report',
         )
 
-        if action == 'submit_report' or (
-            has_report_submission and action not in ('approve_report', 'reject_report')
-        ):
-            try:
-                services.complete_report_submit(
-                    maintenance_request=maintenance_request,
-                    actor=request.user,
-                    complete_report_text=complete_report_text,
-                    request=request,
-                )
-            except (ValidationError, PermissionDenied) as error:
-                messages.error(request, _validation_error_text(error))
-                return _redirect_after_maintenance_action(request, maintenance_request)
-            messages.success(request, "تم إرسال تقرير الإنجاز بنجاح")
-            return _redirect_after_maintenance_action(request, maintenance_request)
+        def complete_request():
+            if action == 'submit_report' or (
+                has_report_submission and action not in ('approve_report', 'reject_report')
+            ):
+                try:
+                    services.complete_report_submit(
+                        maintenance_request=maintenance_request,
+                        actor=request.user,
+                        complete_report_text=complete_report_text,
+                        request=request,
+                    )
+                except (ValidationError, PermissionDenied) as error:
+                    messages.error(request, _validation_error_text(error))
+                    return _redirect_after_maintenance_action(request, maintenance_request), False, ''
+                safe_message = "تم إرسال تقرير الإنجاز بنجاح"
+                messages.success(request, safe_message)
+                return _redirect_after_maintenance_action(request, maintenance_request), True, safe_message
 
-        if action == 'reject_report':
+            if action == 'reject_report':
+                try:
+                    services.complete_report_reject(
+                        actor=request.user,
+                        cause=request.POST.get('cause', ''),
+                        maintenance_request=maintenance_request,
+                        approval_mode=request.POST.get('approval_mode'),
+                        request=request,
+                    )
+                except ValidationError as error:
+                    messages.error(request, _validation_error_text(error))
+                    return redirect('request_list'), False, ''
+                except PermissionDenied as error:
+                    messages.error(request, str(error))
+                    return _redirect_after_maintenance_action(request, maintenance_request), False, ''
+                safe_message = "تم رفض تقرير الإنجاز وإعادته للمهندس للتعديل"
+                messages.warning(request, safe_message)
+                return _redirect_after_maintenance_action(request, maintenance_request), True, safe_message
+
             try:
-                services.complete_report_reject(
+                services.complete_report_approve(
                     actor=request.user,
-                    cause=request.POST.get('cause', ''),
                     maintenance_request=maintenance_request,
                     approval_mode=request.POST.get('approval_mode'),
                     request=request,
                 )
-            except ValidationError as error:
+            except (ValidationError, PermissionDenied) as error:
                 messages.error(request, _validation_error_text(error))
-                return redirect('request_list')
-            except PermissionDenied as error:
-                messages.error(request, str(error))
-                return _redirect_after_maintenance_action(request, maintenance_request)
-            messages.warning(request, "تم رفض تقرير الإنجاز وإعادته للمهندس للتعديل")
-            return _redirect_after_maintenance_action(request, maintenance_request)
+                return _redirect_after_maintenance_action(request, maintenance_request), False, ''
+            safe_message = "تم تعميد تقرير الإنجاز بنجاح"
+            messages.success(request, safe_message)
+            return _redirect_after_maintenance_action(request, maintenance_request), True, safe_message
 
-        try:
-            services.complete_report_approve(
-                actor=request.user,
-                maintenance_request=maintenance_request,
-                approval_mode=request.POST.get('approval_mode'),
-                request=request,
-            )
-        except (ValidationError, PermissionDenied) as error:
-            messages.error(request, _validation_error_text(error))
-            return _redirect_after_maintenance_action(request, maintenance_request)
-        messages.success(request, "تم تعميد تقرير الإنجاز بنجاح")
-        return _redirect_after_maintenance_action(request, maintenance_request)
+        return _run_mutation_idempotency(
+            request,
+            route='maintenance_request_complete',
+            object_id=pk,
+            action_mode=request.POST.get('approval_mode') or action,
+            callback=complete_request,
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -1185,7 +1393,10 @@ class SparePartRequestCreateView(SparePartRequestFormsetMixin, View):
         self.object = None
         form = self.form_class(request.POST)
         formset = self.get_formset()
-        if form.is_valid() and formset.is_valid():
+
+        def create_spare_request():
+            if not (form.is_valid() and formset.is_valid()):
+                return self.form_invalid_response(form, formset, self.maintenance_request), False, ''
             try:
                 self.object = services.spare_part_request_create(
                     maintenance_request=self.maintenance_request,
@@ -1197,13 +1408,20 @@ class SparePartRequestCreateView(SparePartRequestFormsetMixin, View):
                 )
             except ValidationError as error:
                 _attach_validation_error_to_form(form, error)
-                return self.form_invalid_response(form, formset, self.maintenance_request)
+                return self.form_invalid_response(form, formset, self.maintenance_request), False, ''
             except PermissionDenied as error:
                 messages.error(request, str(error))
-                return redirect(self.get_success_url())
+                return redirect(self.get_success_url()), False, ''
             messages.success(request, "تم إرسال طلب قطع الغيار بنجاح.")
-            return redirect(self.get_success_url())
-        return self.form_invalid_response(form, formset, self.maintenance_request)
+            return redirect(self.get_success_url()), True, "تم إرسال طلب قطع الغيار بنجاح."
+
+        return _run_mutation_idempotency(
+            request,
+            route='spare_part_request_create',
+            object_id=self.maintenance_request.pk,
+            action_mode='create',
+            callback=create_spare_request,
+        )
 
 
 class SparePartRequestUpdateView(SparePartRequestFormsetMixin, UpdateView):
@@ -1226,7 +1444,10 @@ class SparePartRequestUpdateView(SparePartRequestFormsetMixin, UpdateView):
     def post(self, request, *args, **kwargs):
         form = self.form_class(request.POST, instance=self.object)
         formset = self.get_formset()
-        if form.is_valid() and formset.is_valid():
+
+        def update_spare_request():
+            if not (form.is_valid() and formset.is_valid()):
+                return self.form_invalid_response(form, formset, self.object.maintenance_request), False, ''
             try:
                 self.object = services.spare_part_request_update(
                     spare_part_request=self.get_object(),
@@ -1238,13 +1459,20 @@ class SparePartRequestUpdateView(SparePartRequestFormsetMixin, UpdateView):
                 )
             except ValidationError as error:
                 _attach_validation_error_to_form(form, error)
-                return self.form_invalid_response(form, formset, self.object.maintenance_request)
+                return self.form_invalid_response(form, formset, self.object.maintenance_request), False, ''
             except PermissionDenied as error:
                 messages.error(request, str(error))
-                return redirect(self.get_success_url())
+                return redirect(self.get_success_url()), False, ''
             messages.success(request, "تم تحديث طلب قطع الغيار بنجاح.")
-            return redirect(self.get_success_url())
-        return self.form_invalid_response(form, formset, self.object.maintenance_request)
+            return redirect(self.get_success_url()), True, "تم تحديث طلب قطع الغيار بنجاح."
+
+        return _run_mutation_idempotency(
+            request,
+            route='spare_part_request_update',
+            object_id=self.object.pk,
+            action_mode='update',
+            callback=update_spare_request,
+        )
 
 
 SparePartRequestCreatView = SparePartRequestCreateView.as_view()
@@ -1268,22 +1496,34 @@ def _handle_spare_part_approve(request, pk, *, redirect_to='spare_part_list', fo
         pk=pk,
     )
     action = forced_action or request.POST.get('action', 'approve')
-    try:
-        spare_part_request = services.approve_spare_part_request(
-            spare_part_request=spare_part_request,
-            actor=request.user,
-            action=action,
-            approval_mode=request.POST.get('approval_mode'),
-            request=request,
+    action_mode = request.POST.get('approval_mode') or action
+
+    def approve_spare():
+        try:
+            updated_request = services.approve_spare_part_request(
+                spare_part_request=spare_part_request,
+                actor=request.user,
+                action=action,
+                approval_mode=request.POST.get('approval_mode'),
+                request=request,
+            )
+        except (ValidationError, PermissionDenied) as error:
+            messages.error(request, _validation_error_text(error))
+            return _redirect_after_spare_part_action(redirect_to, spare_part_request), False, ''
+        safe_message = _SPARE_PART_APPROVE_SUCCESS_MESSAGES.get(
+            action,
+            "تم تعميد طلب قطع الغيار بنجاح",
         )
-    except (ValidationError, PermissionDenied) as error:
-        messages.error(request, _validation_error_text(error))
-        return _redirect_after_spare_part_action(redirect_to, spare_part_request)
-    messages.success(
+        messages.success(request, safe_message)
+        return _redirect_after_spare_part_action(redirect_to, updated_request), True, safe_message
+
+    return _run_mutation_idempotency(
         request,
-        _SPARE_PART_APPROVE_SUCCESS_MESSAGES.get(action, "تم تعميد طلب قطع الغيار بنجاح"),
+        route='spare_part_request_action',
+        object_id=pk,
+        action_mode=action_mode,
+        callback=approve_spare,
     )
-    return _redirect_after_spare_part_action(redirect_to, spare_part_request)
 
 
 def _handle_spare_part_reject(request, pk, *, redirect_to='spare_part_list'):
@@ -1291,20 +1531,32 @@ def _handle_spare_part_reject(request, pk, *, redirect_to='spare_part_list'):
         user=request.user,
         pk=pk,
     )
-    try:
-        spare_part_request = services.reject_spare_part_request(
-            spare_part_request=spare_part_request,
-            actor=request.user,
-            cause=request.POST.get('cause', ''),
-            rejected_part_ids=request.POST.getlist('rejected_part_ids'),
-            approval_mode=request.POST.get('approval_mode'),
-            request=request,
-        )
-    except (ValidationError, PermissionDenied) as error:
-        messages.error(request, _validation_error_text(error))
-        return _redirect_after_spare_part_action(redirect_to, spare_part_request)
-    messages.success(request, "تم تحديث حالة قطع الغيار بنجاح")
-    return _redirect_after_spare_part_action(redirect_to, spare_part_request)
+    action_mode = request.POST.get('approval_mode') or 'reject'
+
+    def reject_spare():
+        try:
+            updated_request = services.reject_spare_part_request(
+                spare_part_request=spare_part_request,
+                actor=request.user,
+                cause=request.POST.get('cause', ''),
+                rejected_part_ids=request.POST.getlist('rejected_part_ids'),
+                approval_mode=request.POST.get('approval_mode'),
+                request=request,
+            )
+        except (ValidationError, PermissionDenied) as error:
+            messages.error(request, _validation_error_text(error))
+            return _redirect_after_spare_part_action(redirect_to, spare_part_request), False, ''
+        safe_message = "تم تحديث حالة قطع الغيار بنجاح"
+        messages.success(request, safe_message)
+        return _redirect_after_spare_part_action(redirect_to, updated_request), True, safe_message
+
+    return _run_mutation_idempotency(
+        request,
+        route='spare_part_request_reject',
+        object_id=pk,
+        action_mode=action_mode,
+        callback=reject_spare,
+    )
 
 
 @login_required
@@ -1380,37 +1632,59 @@ def SparePartRequestConfirmIssuanceFromDetail(request, pk):
 @require_POST
 def CompleteReportApproveFromDetail(request, pk):
     report = selectors.get_visible_complete_report_or_404(user=request.user, pk=pk)
-    try:
-        services.complete_report_approve(
-            actor=request.user,
-            report=report,
-            approval_mode=request.POST.get('approval_mode'),
-            request=request,
-        )
-    except (ValidationError, PermissionDenied) as error:
-        messages.error(request, _validation_error_text(error))
-        return redirect('request_maintenance_details', pk=report.maintenance_request_id)
-    messages.success(request, "تم تعميد تقرير الإنجاز بنجاح")
-    return redirect('request_maintenance_details', pk=report.maintenance_request_id)
+
+    def approve_report():
+        try:
+            services.complete_report_approve(
+                actor=request.user,
+                report=report,
+                approval_mode=request.POST.get('approval_mode'),
+                request=request,
+            )
+        except (ValidationError, PermissionDenied) as error:
+            messages.error(request, _validation_error_text(error))
+            return redirect('request_maintenance_details', pk=report.maintenance_request_id), False, ''
+        safe_message = "تم تعميد تقرير الإنجاز بنجاح"
+        messages.success(request, safe_message)
+        return redirect('request_maintenance_details', pk=report.maintenance_request_id), True, safe_message
+
+    return _run_mutation_idempotency(
+        request,
+        route='complete_report_action',
+        object_id=pk,
+        action_mode=request.POST.get('approval_mode') or 'approve',
+        callback=approve_report,
+    )
 
 
 @login_required
 @require_POST
 def CompleteReportRejectFromDetail(request, pk):
     report = selectors.get_visible_complete_report_or_404(user=request.user, pk=pk)
-    try:
-        services.complete_report_reject(
-            actor=request.user,
-            cause=request.POST.get('cause', ''),
-            report=report,
-            approval_mode=request.POST.get('approval_mode'),
-            request=request,
-        )
-    except ValidationError as error:
-        messages.error(request, _validation_error_text(error))
-        return redirect('request_list')
-    except PermissionDenied as error:
-        messages.error(request, str(error))
-        return redirect('request_maintenance_details', pk=report.maintenance_request_id)
-    messages.warning(request, "تم رفض تقرير الإنجاز وإعادته للمهندس للتعديل")
-    return redirect('request_maintenance_details', pk=report.maintenance_request_id)
+
+    def reject_report():
+        try:
+            services.complete_report_reject(
+                actor=request.user,
+                cause=request.POST.get('cause', ''),
+                report=report,
+                approval_mode=request.POST.get('approval_mode'),
+                request=request,
+            )
+        except ValidationError as error:
+            messages.error(request, _validation_error_text(error))
+            return redirect('request_list'), False, ''
+        except PermissionDenied as error:
+            messages.error(request, str(error))
+            return redirect('request_maintenance_details', pk=report.maintenance_request_id), False, ''
+        safe_message = "تم رفض تقرير الإنجاز وإعادته للمهندس للتعديل"
+        messages.warning(request, safe_message)
+        return redirect('request_maintenance_details', pk=report.maintenance_request_id), True, safe_message
+
+    return _run_mutation_idempotency(
+        request,
+        route='complete_report_action',
+        object_id=pk,
+        action_mode=request.POST.get('approval_mode') or 'reject',
+        callback=reject_report,
+    )

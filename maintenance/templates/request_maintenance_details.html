@@ -156,7 +156,7 @@
                                         إنشاء طلب قطع غيار
                                     </button>
                                     <div class="collapse" id="createSparePartCollapse">
-                                        <form action="{% url 'spare_part_create' object.pk %}" method="POST" class="border rounded p-3 bg-light">
+                                        <form action="{% url 'spare_part_create' object.pk %}" method="POST" class="border rounded p-3 bg-light" data-draft-save="true" id="create-spare-part-{{ object.pk }}">
                                             {% csrf_token %}
                                             {{ formRSPart.as_p }}
                                             {{ formRSParts.management_form }}
