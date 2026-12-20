@@ -214,7 +214,7 @@ USE_NGINX_X_ACCEL_REDIRECT = os.environ.get('USE_NGINX_X_ACCEL_REDIRECT', 'false
 SYSTEM_VERSION = os.environ.get('SYSTEM_VERSION', '1.0')
 STATIC_ASSET_VERSION = os.environ.get(
     'STATIC_ASSET_VERSION',
-    '2026.12.21-phase1',
+    '2026.12.21-phase3',
 ).strip()
 
 DEVELOPER_PUBLIC_KEY = os.environ.get('DEVELOPER_PUBLIC_KEY', '').replace('\\n', '\n')

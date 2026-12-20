@@ -1,4 +1,4 @@
-const CACHE_NAME = 'servicing-static-v3';
+const CACHE_NAME = 'servicing-static-v5';
 const NAV_TIMEOUT_MS = 18000;
 
 const PRECACHE_URLS = [
@@ -13,6 +13,7 @@ const NEVER_CACHE_PREFIXES = [
   '/accounts/logout/',
   '/licensing/',
   '/accounts/backups/',
+  '/system/backups/',
   '/admin/',
   '/manifest.webmanifest',
   '/sw.js',
@@ -30,7 +31,8 @@ function isNeverCachePath(pathname) {
 function isJsonOrAjaxRequest(request) {
   const accept = (request.headers.get('Accept') || '').toLowerCase();
   const xRequestedWith = (request.headers.get('X-Requested-With') || '').toLowerCase();
-  return accept.includes('application/json') || xRequestedWith === 'xmlhttprequest';
+  const hxRequest = (request.headers.get('HX-Request') || '').toLowerCase();
+  return accept.includes('application/json') || xRequestedWith === 'xmlhttprequest' || hxRequest === 'true';
 }
 
 function isCacheableStaticResponse(response) {

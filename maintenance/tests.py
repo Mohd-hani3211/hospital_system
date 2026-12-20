@@ -1442,6 +1442,143 @@ class MaintenanceServicesTests(MaintenanceTestMixin, TestCase):
         self.assertEqual(req.status, 'assigned')
 
 
+class Phase2PartialRenderingTests(MaintenanceTestMixin, TestCase):
+    def setUp(self):
+        cache.set('licensing:system_status:valid', True, timeout=7200)
+        self.init_maintenance_fixtures()
+        self.setup_approval_levels()
+        for permissions in (
+            getattr(self.dept_manager.profile.job_title, 'permissions', None),
+            getattr(self.other_dept_manager.profile.job_title, 'permissions', None),
+        ):
+            if permissions is not None:
+                permissions.can_view_dashboard = True
+                permissions.save(update_fields=['can_view_dashboard'])
+        self.client.force_login(self.dept_manager)
+
+    def tearDown(self):
+        cache.delete('licensing:system_status:valid')
+
+    def test_dashboard_hx_request_returns_partial_and_private_headers(self):
+        response = self.client.get(
+            reverse('maintenance_dashboard'),
+            {'section': 'kpis', 'period': 'last_30_days'},
+            HTTP_HX_REQUEST='true',
+        )
+        self.assertEqual(response.status_code, 200)
+        content = response.content.decode('utf-8')
+        self.assertNotIn('<html', content.lower())
+        self.assertIn('إجمالي الطلبات', content)
+        self.assertEqual(response['Cache-Control'], 'private, no-cache')
+        self.assertIn('Cookie', response['Vary'])
+        self.assertIn('Accept-Encoding', response['Vary'])
+        self.assertTrue(response['ETag'].startswith('"'))
+
+    def test_dashboard_etag_round_trip_and_query_invalidation(self):
+        url = reverse('maintenance_dashboard')
+        first = self.client.get(
+            url,
+            {'section': 'kpis', 'period': 'last_7_days'},
+            HTTP_HX_REQUEST='true',
+        )
+        second = self.client.get(
+            url,
+            {'section': 'kpis', 'period': 'last_7_days'},
+            HTTP_HX_REQUEST='true',
+            HTTP_IF_NONE_MATCH=first['ETag'],
+        )
+        self.assertEqual(second.status_code, 304)
+
+        changed_query = self.client.get(
+            url,
+            {'section': 'kpis', 'period': 'last_90_days'},
+            HTTP_HX_REQUEST='true',
+        )
+        self.assertEqual(changed_query.status_code, 200)
+        self.assertNotEqual(changed_query['ETag'], first['ETag'])
+
+    def test_cross_user_dashboard_etag_is_isolated(self):
+        first = self.client.get(
+            reverse('maintenance_dashboard'),
+            {'section': 'kpis', 'period': 'last_30_days'},
+            HTTP_HX_REQUEST='true',
+        )
+        self.client.force_login(self.other_dept_manager)
+        second = self.client.get(
+            reverse('maintenance_dashboard'),
+            {'section': 'kpis', 'period': 'last_30_days'},
+            HTTP_HX_REQUEST='true',
+        )
+        self.assertNotEqual(first['ETag'], second['ETag'])
+
+    def test_maintenance_and_spare_part_hx_lists_return_fragments(self):
+        maintenance_response = self.client.get(
+            reverse('request_list'),
+            {'status': 'pending'},
+            HTTP_HX_REQUEST='true',
+        )
+        self.assertEqual(maintenance_response.status_code, 200)
+        maintenance_content = maintenance_response.content.decode('utf-8')
+        self.assertNotIn('<html', maintenance_content.lower())
+        self.assertIn('maintenance-results', maintenance_content)
+        self.assertEqual(maintenance_response['Cache-Control'], 'private, no-cache')
+        self.assertIn('Accept-Encoding', maintenance_response['Vary'])
+
+        spare_response = self.client.get(
+            reverse('spare_part_list'),
+            {'status': 'awaiting_for_accepenace'},
+            HTTP_HX_REQUEST='true',
+        )
+        self.assertEqual(spare_response.status_code, 200)
+        spare_content = spare_response.content.decode('utf-8')
+        self.assertNotIn('<html', spare_content.lower())
+        self.assertIn('spare-part-results', spare_content)
+        self.assertEqual(spare_response['Cache-Control'], 'private, no-cache')
+
+    def test_list_etag_round_trip_and_permission_filter_change(self):
+        first = self.client.get(
+            reverse('request_list'),
+            {'status': 'pending', 'sort': 'newest'},
+            HTTP_HX_REQUEST='true',
+        )
+        second = self.client.get(
+            reverse('request_list'),
+            {'status': 'pending', 'sort': 'newest'},
+            HTTP_HX_REQUEST='true',
+            HTTP_IF_NONE_MATCH=first['ETag'],
+        )
+        self.assertEqual(second.status_code, 304)
+
+        filtered = self.client.get(
+            reverse('request_list'),
+            {'status': 'assigned', 'sort': 'updated'},
+            HTTP_HX_REQUEST='true',
+        )
+        self.assertEqual(filtered.status_code, 200)
+        self.assertNotEqual(filtered['ETag'], first['ETag'])
+
+    def test_list_etag_changes_when_global_cache_version_changes(self):
+        first = self.client.get(
+            reverse('request_list'),
+            {'status': 'pending'},
+            HTTP_HX_REQUEST='true',
+        )
+        cache.incr(selectors.SIDEBAR_COUNTS_GLOBAL_VERSION_KEY)
+        changed = self.client.get(
+            reverse('request_list'),
+            {'status': 'pending'},
+            HTTP_HX_REQUEST='true',
+        )
+        self.assertNotEqual(first['ETag'], changed['ETag'])
+
+    def test_list_etag_changes_when_permission_scope_changes(self):
+        from Servicing.http_cache import permission_scope_hash
+
+        normal_scope = permission_scope_hash('can_add_maintenance=true|can_view_dashboard=true')
+        restricted_scope = permission_scope_hash('can_add_maintenance=false|can_view_dashboard=true')
+        self.assertNotEqual(normal_scope, restricted_scope)
+
+
 class Phase1IdempotencyTests(MaintenanceTestMixin, TestCase):
     def setUp(self):
         cache.set('licensing:system_status:valid', True, timeout=7200)

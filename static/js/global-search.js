@@ -2,6 +2,7 @@
   var MIN_QUERY_LENGTH = 2;
   var DEBOUNCE_DELAY = 280;
   var stateByRoot = new WeakMap();
+  var searchRootCounter = 0;
 
   function getRoot(element) {
     return element ? element.closest('[data-global-search]') : null;
@@ -10,7 +11,8 @@
   function getState(root) {
     var state = stateByRoot.get(root);
     if (!state) {
-      state = { timer: null, controller: null };
+      searchRootCounter += 1;
+      state = { timer: null, controller: null, abortKey: 'global-search-' + searchRootCounter };
       stateByRoot.set(root, state);
     }
     return state;
@@ -108,6 +110,9 @@
   }
 
   function abortPrevious(state) {
+    if (window.ServicingNetwork && typeof window.ServicingNetwork.abortByKey === "function") {
+      window.ServicingNetwork.abortByKey(state.abortKey);
+    }
     if (state.controller) {
       state.controller.abort();
       state.controller = null;
@@ -135,13 +140,18 @@
     var requestUrl = new URL(url, window.location.origin);
     requestUrl.searchParams.set('q', query);
 
-    var fetchFn = typeof window.servicingFetch === 'function' ? window.servicingFetch : fetch;
+    var fetchFn = typeof window.servicingFetch === 'function' ? window.servicingFetch : null;
+    if (!fetchFn) {
+      showMessage(root, 'تعذر تنفيذ البحث الآن', 'is-error');
+      return;
+    }
 
     fetchFn(requestUrl.toString(), {
       method: 'GET',
       credentials: 'same-origin',
       headers: { 'X-Requested-With': 'XMLHttpRequest' },
-      signal: controller.signal
+      signal: controller.signal,
+      abortKey: state.abortKey
     })
       .then(function (response) {
         if (!response.ok) {

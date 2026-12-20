@@ -338,6 +338,9 @@
     if (wasOffline) {
       wasOffline = false;
       showBanner("تم استعادة الاتصال بالشبكة", "is-online");
+      if (isCircuitOpen("get") || isCircuitOpen("mutation")) {
+        probeCircuitRecovery();
+      }
       onlineBannerTimer = window.setTimeout(function () {
         onlineBannerTimer = null;
         hideBanner();
@@ -435,6 +438,298 @@
     }
   }
 
+  var prefetchedUrls = new Set();
+  var prefetchControllers = new Map();
+  var inFlightGets = new Map();
+  var keyedAbortControllers = new Map();
+  var circuitStates = {
+    get: { state: "CLOSED", failures: 0, openedAt: 0 },
+    mutation: { state: "CLOSED", failures: 0, openedAt: 0 }
+  };
+  var CIRCUIT_FAILURE_THRESHOLD = 3;
+  var CIRCUIT_COOLDOWN_MS = 30000;
+  var CIRCUIT_RECOVERY_BANNER_ID = "circuit-recovery-banner";
+
+  function isProtectedNetworkRoute(url) {
+    try {
+      var parsed = new URL(url, window.location.href);
+      var path = parsed.pathname;
+      return (
+        path === "/accounts/login/" ||
+        path.startsWith("/accounts/login") ||
+        path === "/accounts/logout/" ||
+        path.startsWith("/accounts/logout") ||
+        path === "/licensing/" ||
+        path.startsWith("/licensing/")
+      );
+    } catch (error) {
+      return false;
+    }
+  }
+
+  function normalizedGetKey(url, credentials) {
+    try {
+      var parsed = new URL(url, window.location.href);
+      parsed.hash = "";
+      return "get:" + (credentials || "same-origin") + ":" + parsed.pathname + parsed.search;
+    } catch (error) {
+      return "get:same-origin:" + String(url);
+    }
+  }
+
+  function isCircuitOpen(group) {
+    var entry = circuitStates[group] || circuitStates.get;
+    return entry.state === "OPEN";
+  }
+
+  function shouldExcludeCircuitStatus(status) {
+    return status === 400 ||
+      status === 401 ||
+      status === 403 ||
+      status === 404 ||
+      status === 409 ||
+      status === 302;
+  }
+
+  function showCircuitBanner() {
+    var banner = document.getElementById(CIRCUIT_RECOVERY_BANNER_ID);
+    if (!banner && document.body) {
+      banner = document.createElement("div");
+      banner.id = CIRCUIT_RECOVERY_BANNER_ID;
+      banner.setAttribute("role", "status");
+      banner.setAttribute("dir", "rtl");
+      banner.setAttribute("aria-live", "polite");
+      banner.innerHTML =
+        '<span>انقطع الاتصال بشبكة المستشفى — تم إيقاف التحديث التلقائي مؤقتاً</span>' +
+        '<button type="button" id="circuit-reprobe-button">إعادة الفحص الآن</button>';
+      document.body.appendChild(banner);
+      banner.querySelector("#circuit-reprobe-button").addEventListener("click", function () {
+        probeCircuitRecovery();
+      });
+    }
+    if (banner) {
+      banner.classList.add("is-visible");
+    }
+  }
+
+  function hideCircuitBanner() {
+    var banner = document.getElementById(CIRCUIT_RECOVERY_BANNER_ID);
+    if (banner) {
+      banner.classList.remove("is-visible");
+    }
+  }
+
+  function openCircuit(group) {
+    var entry = circuitStates[group];
+    if (!entry) {
+      return;
+    }
+    entry.state = "OPEN";
+    entry.failures = CIRCUIT_FAILURE_THRESHOLD;
+    entry.openedAt = Date.now();
+    prefetchControllers.forEach(function (controller) {
+      controller.abort();
+    });
+    prefetchControllers.clear();
+    showCircuitBanner();
+    window.setTimeout(function () {
+      var entry = circuitStates[group];
+      if (entry && entry.state === "OPEN") {
+        entry.state = "HALF_OPEN";
+      }
+    }, CIRCUIT_COOLDOWN_MS);
+  }
+
+  function closeCircuit(group) {
+    var entry = circuitStates[group];
+    if (!entry) {
+      return;
+    }
+    entry.state = "CLOSED";
+    entry.failures = 0;
+    entry.openedAt = 0;
+    if (circuitStates.get.state === "CLOSED" && circuitStates.mutation.state === "CLOSED") {
+      hideCircuitBanner();
+      showToast("تم استعادة الاتصال بالشبكة", "info", 3000);
+    }
+  }
+
+  function recordCircuitFailure(group, status, isNetworkError) {
+    var entry = circuitStates[group];
+    if (!entry || shouldExcludeCircuitStatus(status)) {
+      return;
+    }
+    if (!isNetworkError && !(status >= 500)) {
+      return;
+    }
+    entry.failures += 1;
+    if (entry.failures >= CIRCUIT_FAILURE_THRESHOLD) {
+      openCircuit(group);
+    }
+  }
+
+  function recordCircuitSuccess(group) {
+    var entry = circuitStates[group];
+    if (!entry) {
+      return;
+    }
+    entry.failures = 0;
+    if (entry.state === "HALF_OPEN" || entry.state === "OPEN") {
+      closeCircuit(group);
+    }
+  }
+
+  function getCircuitGroup(method) {
+    return method === "GET" ? "get" : "mutation";
+  }
+
+  function probeCircuitRecovery() {
+    ["get", "mutation"].forEach(function (group) {
+      var entry = circuitStates[group];
+      if (entry.state === "OPEN") {
+        entry.state = "HALF_OPEN";
+        entry.failures = 0;
+      }
+    });
+    fetch("/offline/", {
+      method: "GET",
+      credentials: "same-origin",
+      cache: "no-store",
+      headers: { "Accept": "text/html" }
+    }).then(function (response) {
+      if (response.ok) {
+        closeCircuit("get");
+        closeCircuit("mutation");
+      } else {
+        ["get", "mutation"].forEach(function (group) {
+          circuitStates[group].state = "OPEN";
+          circuitStates[group].openedAt = Date.now();
+        });
+      }
+    }).catch(function () {
+      ["get", "mutation"].forEach(function (group) {
+        circuitStates[group].state = "OPEN";
+        circuitStates[group].openedAt = Date.now();
+      });
+    });
+  }
+
+  window.ServicingNetwork = Object.freeze({
+    abortByKey: function (key) {
+      var controller = keyedAbortControllers.get(String(key));
+      if (controller) {
+        controller.abort(new DOMException("Request aborted", "AbortError"));
+        keyedAbortControllers.delete(String(key));
+      }
+    },
+    debounce: function (delay, callback) {
+      var timer = null;
+      return function () {
+        var args = arguments;
+        var context = this;
+        if (timer !== null) {
+          window.clearTimeout(timer);
+        }
+        timer = window.setTimeout(function () {
+          timer = null;
+          callback.apply(context, args);
+        }, typeof delay === "number" ? delay : 300);
+      };
+    },
+    getCircuitState: function () {
+      return {
+        get: circuitStates.get.state,
+        mutation: circuitStates.mutation.state
+      };
+    }
+  });
+
+  function isPrefetchDisabled() {
+    if (navigator.onLine === false) {
+      return true;
+    }
+    if (isCircuitOpen("get")) {
+      return true;
+    }
+    var conn = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
+    return Boolean(conn && (conn.saveData === true || conn.effectiveType === "slow-2g" || conn.effectiveType === "2g"));
+  }
+
+  function shouldPrefetchLink(link) {
+    if (!link || !link.href || link.hasAttribute("download")) {
+      return false;
+    }
+    if (link.target && link.target !== "_self") {
+      return false;
+    }
+    var url = new URL(link.href, window.location.href);
+    if (url.origin !== window.location.origin) {
+      return false;
+    }
+    var skippedPrefixes = [
+      "/accounts/logout/",
+      "/licensing/",
+      "/admin/",
+      "/system/backups/",
+      "/accounts/backups/"
+    ];
+    if (skippedPrefixes.some(function (prefix) { return url.pathname.startsWith(prefix); })) {
+      return false;
+    }
+    return url.protocol === "http:" || url.protocol === "https:";
+  }
+
+  function prefetchSidebarLink(link) {
+    if (isPrefetchDisabled() || !shouldPrefetchLink(link)) {
+      return;
+    }
+    var url = new URL(link.href, window.location.href);
+    var key = url.pathname + url.search;
+    if (prefetchedUrls.has(key) || prefetchControllers.has(key)) {
+      return;
+    }
+    var controller = new AbortController();
+    prefetchControllers.set(key, controller);
+    var fetchFn = typeof window.servicingFetch === "function" ? window.servicingFetch : fetch;
+    fetchFn(url.toString(), {
+      method: "GET",
+      credentials: "same-origin",
+      headers: { "Purpose": "prefetch" },
+      signal: controller.signal
+    }).then(function (response) {
+      if (response.ok) {
+        prefetchedUrls.add(key);
+      }
+    }).catch(function () {
+      // Prefetch failures must not affect navigation or show UI errors.
+    }).finally(function () {
+      prefetchControllers.delete(key);
+    });
+  }
+
+  function setupSidebarPrefetch() {
+    var sidebar = document.querySelector(".hospital-sidebar");
+    if (!sidebar) {
+      return;
+    }
+    ["mouseover", "focusin"].forEach(function (eventName) {
+      sidebar.addEventListener(eventName, function (event) {
+        var link = event.target.closest ? event.target.closest("a[href]") : null;
+        if (link) {
+          prefetchSidebarLink(link);
+        }
+      }, { passive: true });
+    });
+  }
+
+  window.addEventListener("beforeunload", function () {
+    prefetchControllers.forEach(function (controller) {
+      controller.abort();
+    });
+    prefetchControllers.clear();
+  });
+  setupSidebarPrefetch();
+
   window.servicingFetch = function servicingFetch(url, options) {
     var opts = Object.assign({}, options);
     var timeoutMs =
@@ -448,6 +743,24 @@
     var headers = opts.headers || {};
     var idempotencyKey = headers["X-Idempotency-Key"] ||
       (headers instanceof Headers ? headers.get("X-Idempotency-Key") : "");
+    var group = getCircuitGroup(method);
+
+    if (isCircuitOpen(group) && !isProtectedNetworkRoute(url)) {
+      var circuitError = new Error("Circuit breaker is open");
+      circuitError.name = "CircuitOpenError";
+      circuitError.isCircuitOpen = true;
+      return Promise.reject(circuitError);
+    }
+
+    var getKey = null;
+    var abortKey = opts.abortKey ? String(opts.abortKey) : "";
+    delete opts.abortKey;
+    if (method === "GET") {
+      getKey = normalizedGetKey(url, opts.credentials);
+      if (inFlightGets.has(getKey)) {
+        return inFlightGets.get(getKey);
+      }
+    }
 
     function isRetryAllowed() {
       return method === "GET" || (method === "POST" && Boolean(idempotencyKey));
@@ -467,6 +780,12 @@
       var controller = new AbortController();
       var timedOut = false;
       var timer = null;
+      if (abortKey) {
+        if (keyedAbortControllers.has(abortKey)) {
+          keyedAbortControllers.get(abortKey).abort();
+        }
+        keyedAbortControllers.set(abortKey, controller);
+      }
 
       function onCallerAbort() {
         controller.abort(callerSignal.reason);
@@ -486,6 +805,14 @@
         function (response) {
           window.clearTimeout(timer);
           callerSignal && callerSignal.removeEventListener("abort", onCallerAbort);
+          if (abortKey && keyedAbortControllers.get(abortKey) === controller) {
+            keyedAbortControllers.delete(abortKey);
+          }
+          if (response.status >= 500) {
+            recordCircuitFailure(group, response.status, false);
+          } else {
+            recordCircuitSuccess(group);
+          }
           if (
             isRetryAllowed() &&
             attemptIndex < 3 &&
@@ -507,10 +834,14 @@
         function (error) {
           window.clearTimeout(timer);
           callerSignal && callerSignal.removeEventListener("abort", onCallerAbort);
+          if (abortKey && keyedAbortControllers.get(abortKey) === controller) {
+            keyedAbortControllers.delete(abortKey);
+          }
           if (callerSignal && callerSignal.aborted) {
             throw callerSignal.reason || new DOMException("Aborted", "AbortError");
           }
           if (timedOut) {
+            recordCircuitFailure(group, 0, true);
             if (isRetryAllowed() && attemptIndex < 3) {
               var timeoutRetryDelay =
                 (1000 * Math.pow(2, attemptIndex)) + Math.floor(Math.random() * 500);
@@ -532,12 +863,29 @@
               return attempt(attemptIndex + 1);
             });
           }
+          recordCircuitFailure(group, 0, true);
           throw error;
         }
       );
     }
 
-    return attempt(0);
+    var promise = attempt(0);
+    if (getKey) {
+      inFlightGets.set(getKey, promise);
+      promise.then(
+        function () {
+          if (inFlightGets.get(getKey) === promise) {
+            inFlightGets.delete(getKey);
+          }
+        },
+        function () {
+          if (inFlightGets.get(getKey) === promise) {
+            inFlightGets.delete(getKey);
+          }
+        }
+      );
+    }
+    return promise;
   };
 
   document.addEventListener("click", handleNavigationClick);

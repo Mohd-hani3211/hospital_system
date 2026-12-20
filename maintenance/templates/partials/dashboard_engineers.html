@@ -1,0 +1,17 @@
+<div class="dashboard-section">
+  <div class="card">
+    <div class="card-header card-header-success"><h4 class="card-title mb-0">أداء المهندسين</h4></div>
+    <div class="card-body">
+      <div class="table-responsive">
+        <table class="table dashboard-table">
+          <thead><tr><th>المهندس</th><th>عدد الطلبات المسندة</th><th>عدد الطلبات المكتملة</th><th>عدد الطلبات قيد التنفيذ</th><th>متوسط زمن الإنجاز</th></tr></thead>
+          <tbody>
+            {% for row in engineer_performance.rows %}
+              <tr><td>{{ row.engineer.user.get_full_name|default:row.engineer.user.username }}</td><td>{{ row.assigned_count }}</td><td>{{ row.completed_count }}</td><td>{{ row.active_count }}</td><td>{{ row.avg_completion_time }}</td></tr>
+            {% empty %}<tr><td colspan="5" class="text-center text-muted">لا توجد بيانات مهندسين ضمن الفترة المحددة.</td></tr>{% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>

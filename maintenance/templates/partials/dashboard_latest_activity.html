@@ -1,0 +1,17 @@
+<div class="dashboard-section">
+  <div class="card">
+    <div class="card-header card-header-primary"><h4 class="card-title mb-0">آخر النشاطات</h4></div>
+    <div class="card-body">
+      <div class="table-responsive">
+        <table class="table dashboard-table">
+          <thead><tr><th>الوقت</th><th>النوع</th><th>العملية</th><th>المستخدم</th></tr></thead>
+          <tbody>
+            {% for activity in latest_activities %}
+              <tr><td dir="ltr" class="text-right text-break">{{ activity.time|date:"Y-m-d H:i" }}</td><td>{{ activity.type }}</td><td class="text-break">{{ activity.title }} - {{ activity.description }}</td><td>{{ activity.actor }}</td></tr>
+            {% empty %}<tr><td colspan="4" class="text-center text-muted">لا توجد نشاطات ضمن الفترة.</td></tr>{% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>

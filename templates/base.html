@@ -282,6 +282,7 @@
 
   <!-- my js files -->
 
+  <script src="{% static 'vendor/htmx/htmx.min.js' %}?v={{ STATIC_ASSET_VERSION }}" defer></script>
   <script src="{% static 'js/network-resilience.js' %}?v={{ STATIC_ASSET_VERSION }}" defer></script>
   <script src="{% static "js/profile_admin.js" %}"></script>
   <script src="{% static "js/global-search.js" %}"></script>
@@ -363,12 +364,42 @@ document.addEventListener("click", function(event) {
 });
 </script>
 <script>
-  window.addEventListener("pageshow", function () {
-    const nav = performance.getEntriesByType("navigation")[0];
-
-    if (nav && nav.type === "back_forward") {
-        window.location.reload();
+window.addEventListener("pageshow", function (event) {
+  if (!event.persisted) {
+    return;
+  }
+  document.querySelectorAll("[data-htmx-refresh-on-bfcache]").forEach(function (region) {
+    if (window.htmx) {
+      window.htmx.trigger(region, "refresh");
+    } else {
+      region.removeAttribute("aria-busy");
     }
+  });
+  document.querySelectorAll('form[data-submitting="true"]').forEach(function (form) {
+    if (window.ServicingFormLock) {
+      window.ServicingFormLock.unlock(form);
+    }
+  });
+});
+</script>
+<script>
+document.addEventListener("DOMContentLoaded", function() {
+function getCookie(name) {
+  var match = document.cookie.match(new RegExp("(^|; )" + name + "=([^;]*)"));
+  return match ? decodeURIComponent(match[2]) : "";
+}
+if (window.htmx) {
+  document.body.addEventListener("htmx:configRequest", function(event) {
+    event.detail.headers["X-CSRFToken"] = getCookie("csrftoken");
+  });
+}
+document.body.addEventListener("htmx:afterSwap", function() {
+  document.querySelectorAll('form[data-submitting="true"]').forEach(function(form) {
+    if (window.ServicingFormLock) {
+      window.ServicingFormLock.unlock(form);
+    }
+  });
+});
 });
 </script>
 

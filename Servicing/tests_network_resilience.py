@@ -10,6 +10,17 @@ LICENSE_STATUS_CACHE_KEY = "licensing:system_status:valid"
 
 
 class NetworkResilienceAssetsAndTemplatesTests(TestCase):
+    def test_phase2_htmx_is_local_and_loaded_in_base(self):
+        htmx_path = Path(settings.BASE_DIR) / "static" / "vendor" / "htmx" / "htmx.min.js"
+        self.assertTrue(htmx_path.exists())
+        self.assertGreater(htmx_path.stat().st_size, 1000)
+
+        base_template = (Path(settings.BASE_DIR) / "templates" / "base.html").read_text(encoding="utf-8")
+        self.assertIn("vendor/htmx/htmx.min.js", base_template)
+        self.assertIn("STATIC_ASSET_VERSION", base_template)
+        self.assertIn("htmx:configRequest", base_template)
+        self.assertIn("X-CSRFToken", base_template)
+        self.assertNotIn("hx-boost", base_template)
     def setUp(self):
         cache.delete(LICENSE_STATUS_CACHE_KEY)
 
@@ -103,7 +114,7 @@ class NetworkResilienceAssetsAndTemplatesTests(TestCase):
         self.assertTrue(sw_path.exists())
         content = sw_path.read_text(encoding="utf-8")
 
-        self.assertIn("servicing-static-v3", content)
+        self.assertIn("servicing-static-v5", content)
         self.assertIn("AbortController", content)
         self.assertIn("18000", content)
         self.assertIn("/offline/", content)
@@ -137,12 +148,15 @@ class NetworkResilienceAssetsAndTemplatesTests(TestCase):
             "text/css",
             "application/json",
             "application/javascript",
+            "application/manifest+json",
             "text/xml",
             "application/xml",
             "text/javascript",
             "image/svg+xml",
+            "font/woff2",
         ):
             self.assertIn(mime_type, content)
+        self.assertIn('add_header Cache-Control "private, no-cache" always;', content)
 
     def test_phase1_retry_guard_and_shared_unlock_boundaries_exist(self):
         network_path = Path(settings.BASE_DIR) / "static" / "js" / "network-resilience.js"
@@ -163,9 +177,43 @@ class NetworkResilienceAssetsAndTemplatesTests(TestCase):
     def test_phase1_pwa_cache_name_and_logout_draft_cleanup_exist(self):
         sw_path = Path(settings.BASE_DIR) / "templates" / "pwa" / "sw.js"
         sw_content = sw_path.read_text(encoding="utf-8")
-        self.assertIn("servicing-static-v3", sw_content)
+        self.assertIn("servicing-static-v5", sw_content)
 
         pwa_path = Path(settings.BASE_DIR) / "static" / "js" / "pwa.js"
         pwa_content = pwa_path.read_text(encoding="utf-8")
         self.assertIn("hmms:draft:", pwa_content)
         self.assertIn("clearSavedFormDrafts", pwa_content)
+
+    def test_phase3_circuit_dedup_and_abort_helpers_exist(self):
+        network_path = Path(settings.BASE_DIR) / "static" / "js" / "network-resilience.js"
+        content = network_path.read_text(encoding="utf-8")
+        self.assertIn("CIRCUIT_FAILURE_THRESHOLD = 3", content)
+        self.assertIn('state: "CLOSED"', content)
+        self.assertIn('"OPEN"', content)
+        self.assertIn('"HALF_OPEN"', content)
+        self.assertIn("status === 403", content)
+        self.assertIn("status === 409", content)
+        self.assertIn("isProtectedNetworkRoute", content)
+        self.assertIn("inFlightGets", content)
+        self.assertIn("abortByKey", content)
+        self.assertIn("debounce", content)
+        self.assertIn("انقطع الاتصال بشبكة المستشفى", content)
+        self.assertIn("تم استعادة الاتصال بالشبكة", content)
+
+    def test_phase3_sw_hx_and_sensitive_route_exclusions_exist(self):
+        sw_path = Path(settings.BASE_DIR) / "templates" / "pwa" / "sw.js"
+        content = sw_path.read_text(encoding="utf-8")
+        self.assertIn("HX-Request", content)
+        self.assertIn("hxRequest === 'true'", content)
+        self.assertIn("/system/backups/", content)
+        for sensitive_path in (
+            "/accounts/login/",
+            "/accounts/logout/",
+            "/licensing/",
+            "/accounts/backups/",
+            "/system/backups/",
+            "/admin/",
+            "/manifest.webmanifest",
+            "/sw.js",
+        ):
+            self.assertIn(sensitive_path, content)

@@ -1,0 +1,39 @@
+<div class="row" id="spare-part-results">
+  {% for part_request in objects %}
+    <div class="col-12 col-xl-6 mb-4 d-flex align-items-stretch">
+      <article class="card spare-request-card w-100">
+        <div class="card-header border-bottom p-3 text-right">
+          <h5 class="mb-1 font-weight-bold">طلب قطع غيار <span dir="ltr">#{{ part_request.pk }}</span></h5>
+          <a class="text-primary small" href="{% url 'spare_part_details' part_request.pk %}" data-loading-link="true">عرض تفاصيل القطع</a>
+        </div>
+        <div class="card-body p-3 text-right">
+          <p class="mb-2">{{ part_request.description|truncatechars:180 }}</p>
+          <span class="badge badge-info">{{ part_request.get_status_display }}</span>
+        </div>
+      </article>
+    </div>
+  {% empty %}
+    <div class="col-12 text-center py-5">
+      <div class="card shadow-sm border-0 p-5">
+        <i class="fa fa-folder-open-o text-muted" style="font-size:56px;"></i>
+        <h5 class="text-muted mt-3">لا توجد طلبات قطع غيار نشطة حالياً</h5>
+      </div>
+    </div>
+  {% endfor %}
+</div>
+
+{% if is_paginated %}
+  <nav aria-label="صفحات طلبات قطع الغيار" class="mt-3">
+    <ul class="pagination justify-content-center flex-wrap gap-1">
+      {% if page_obj.has_previous %}
+        <li class="page-item"><a class="page-link" href="?{% if filter_query_string %}{{ filter_query_string }}&{% endif %}page={{ page_obj.previous_page_number }}" hx-get="?{% if filter_query_string %}{{ filter_query_string }}&{% endif %}page={{ page_obj.previous_page_number }}" hx-target="#spare-part-results" hx-push-url="true">السابق</a></li>
+      {% endif %}
+      {% for page_number in paginator.page_range %}
+        <li class="page-item {% if page_number == page_obj.number %}active{% endif %}"><a class="page-link" href="?{% if filter_query_string %}{{ filter_query_string }}&{% endif %}page={{ page_number }}" hx-get="?{% if filter_query_string %}{{ filter_query_string }}&{% endif %}page={{ page_number }}" hx-target="#spare-part-results" hx-push-url="true">{{ page_number }}</a></li>
+      {% endfor %}
+      {% if page_obj.has_next %}
+        <li class="page-item"><a class="page-link" href="?{% if filter_query_string %}{{ filter_query_string }}&{% endif %}page={{ page_obj.next_page_number }}" hx-get="?{% if filter_query_string %}{{ filter_query_string }}&{% endif %}page={{ page_obj.next_page_number }}" hx-target="#spare-part-results" hx-push-url="true">التالي</a></li>
+      {% endif %}
+    </ul>
+  </nav>
+{% endif %}

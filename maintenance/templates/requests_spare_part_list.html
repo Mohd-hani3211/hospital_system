@@ -41,8 +41,8 @@
                 </div>
                 <div class="collapse {% if active_filters %}show{% endif %}" id="sparePartFilters">
                     <div class="card-body">
-                        <form method="get" class="text-right">
-                            <div class="row">
+                        <form method="get" class="text-right" hx-get="{% url 'spare_part_list' %}" hx-target="#spare-part-results" hx-trigger="submit" hx-push-url="true" hx-swap="innerHTML">
+                            <div class="row" id="spare-part-results">
                                 <div class="col-lg-3 col-md-6 mb-3">
                                     <label for="spare-q">بحث</label>
                                     <input id="spare-q" type="search" name="q" value="{{ filters.q }}" class="form-control" placeholder="رقم الطلب، القسم، المهندس، اسم القطعة">

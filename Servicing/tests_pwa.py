@@ -113,13 +113,14 @@ class PWAServiceWorkerAndOfflineTests(PWATestMixin, TestCase):
         self.assertEqual(response['Cache-Control'], 'no-cache, no-store, must-revalidate')
 
         content = response.content.decode('utf-8')
-        self.assertIn('servicing-static-v3', content)
+        self.assertIn('servicing-static-v5', content)
         self.assertIn('CLEAR_CACHES', content)
         for sensitive_path in (
             '/accounts/login/',
             '/accounts/logout/',
             '/licensing/',
             '/accounts/backups/',
+            '/system/backups/',
             '/admin/',
             '/manifest.webmanifest',
             '/sw.js',

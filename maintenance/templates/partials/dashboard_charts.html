@@ -1,0 +1,36 @@
+{{ maintenance_analytics.timeline|json_script:"maintenance-timeline-data" }}
+{{ maintenance_analytics.status|json_script:"maintenance-status-data" }}
+{{ maintenance_analytics.departments|json_script:"department-data" }}
+{{ engineer_performance.top_completed_chart|json_script:"top-engineers-data" }}
+{{ spare_part_analytics.status|json_script:"spare-status-data" }}
+{{ spare_part_analytics.kind|json_script:"spare-kind-data" }}
+{{ spare_part_analytics.top_parts|json_script:"top-parts-data" }}
+{{ approval_analytics.top_approvers_chart|json_script:"top-approvers-data" }}
+{{ executive_analytics.success_rate|json_script:"success-rate-data" }}
+
+<div class="dashboard-section">
+  <div class="row">
+    <div class="col-lg-8 mb-4"><div class="card dashboard-chart"><div class="card-header card-header-primary"><h4 class="card-title mb-0">عدد طلبات الصيانة عبر الزمن</h4></div><div class="card-body"><div class="ct-chart" id="maintenanceTimelineChart"></div></div></div></div>
+    <div class="col-lg-4 mb-4"><div class="card dashboard-chart"><div class="card-header card-header-primary"><h4 class="card-title mb-0">توزيع حالات طلبات الصيانة</h4></div><div class="card-body"><div class="ct-chart" id="maintenanceStatusChart"></div></div></div></div>
+    <div class="col-lg-6 mb-4"><div class="card dashboard-chart"><div class="card-header card-header-warning"><h4 class="card-title mb-0">أكثر الأقسام طلباً للصيانة</h4></div><div class="card-body"><div class="ct-chart" id="departmentChart"></div></div></div></div>
+    <div class="col-lg-6 mb-4"><div class="card dashboard-chart"><div class="card-header card-header-success"><h4 class="card-title mb-0">أفضل المهندسين أداءً</h4></div><div class="card-body"><div class="ct-chart" id="topEngineersChart"></div></div></div></div>
+  </div>
+</div>
+
+<script>
+(function() {
+  function chartData(id) { var node=document.getElementById(id); return node ? JSON.parse(node.textContent) : {labels:[],values:[]}; }
+  function pie(selector, data) {
+    var safe=data && data.values && data.values.length ? data : {labels:['لا توجد بيانات'],values:[1]};
+    new Chartist.Pie(selector,{labels:safe.labels,series:safe.values},{donut:true,donutWidth:34,labelInterpolationFnc:function(v){return v;}});
+  }
+  function bar(selector, data) {
+    var safe=data && data.values && data.values.length ? data : {labels:['لا توجد بيانات'],values:[0]};
+    new Chartist.Bar(selector,{labels:safe.labels,series:[safe.values]},{horizontalBars:true,seriesBarDistance:10,axisX:{onlyInteger:true,low:0},axisY:{offset:120}});
+  }
+  new Chartist.Line("#maintenanceTimelineChart",{labels:chartData("maintenance-timeline-data").labels||[],series:[chartData("maintenance-timeline-data").values||[]]},{fullWidth:true,chartPadding:{right:20,left:10},low:0,showArea:true,axisX:{showGrid:false}});
+  pie("#maintenanceStatusChart", chartData("maintenance-status-data"));
+  bar("#departmentChart", chartData("department-data"));
+  bar("#topEngineersChart", chartData("top-engineers-data"));
+})();
+</script>

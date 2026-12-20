@@ -3,6 +3,7 @@ from django.contrib.auth.decorators import login_required
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
+from django.core.cache import cache
 from django.http import HttpResponse, HttpResponseBadRequest, JsonResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse, reverse_lazy
@@ -18,6 +19,10 @@ from .idempotency import (
     complete_idempotency,
     release_idempotency,
     replay_idempotency_response,
+)
+from Servicing.http_cache import (
+    apply_partial_conditional_response,
+    build_strong_etag,
 )
 from .forms import MaintenanceRequestForm, SparePartRequestForm, SparePartsFormSet
 from .models import MaintenanceRequest, SparePartRequest
@@ -640,6 +645,34 @@ class MaintenanceDashboardView(LoginRequiredMixin, TemplateView):
             raise PermissionDenied("عذراً، لا تمتلك صلاحية عرض لوحة التحكم.")
         return super().dispatch(request, *args, **kwargs)
 
+    def get(self, request, *args, **kwargs):
+        section = request.GET.get('section', '')
+        if request.headers.get('HX-Request') == 'true' and section in (
+            'kpis',
+            'charts',
+            'engineers',
+            'latest_activity',
+        ):
+            context = self.get_context_data(**kwargs)
+            dashboard_context = selectors.build_maintenance_dashboard_context(
+                user=request.user,
+                period=request.GET.get('period', 'last_30_days'),
+                from_date=request.GET.get('from_date'),
+                to_date=request.GET.get('to_date'),
+            )
+            context.update(dashboard_context)
+            template_name = 'partials/dashboard_{}.html'.format(section)
+            response = render(request, template_name, context)
+            normalized_query = request.META.get('QUERY_STRING', '')
+            etag = build_strong_etag(
+                user=request.user,
+                normalized_query=normalized_query,
+                cache_version_key=selectors.DASHBOARD_GLOBAL_VERSION_KEY,
+                extra='section={}'.format(section),
+            )
+            return apply_partial_conditional_response(request, response, etag)
+        return super().get(request, *args, **kwargs)
+
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         dashboard_context = selectors.build_maintenance_dashboard_context(
@@ -660,6 +693,37 @@ class maintenanceRequestListView(LoginRequiredMixin, ListView):
     template_name = 'requests_maintenance_list.html'
     context_object_name = 'objects'
     paginate_by = 12
+
+    def get(self, request, *args, **kwargs):
+        if request.headers.get('HX-Request') == 'true':
+            response = super().get(request, *args, **kwargs)
+            if response.status_code != 200:
+                return response
+            context = self.object_list
+            context = getattr(response, 'context_data', None)
+            if context is None:
+                return response
+            partial = render(
+                request,
+                'partials/maintenance_list_results.html',
+                context,
+            )
+            user_version_key = '{}:{}'.format(
+                selectors.SIDEBAR_COUNTS_USER_VERSION_KEY_PREFIX,
+                request.user.pk,
+            )
+            extra = 'user_version={};{}'.format(
+                cache.get(user_version_key) or 1,
+                request.META.get('QUERY_STRING', ''),
+            )
+            etag = build_strong_etag(
+                user=request.user,
+                normalized_query=request.META.get('QUERY_STRING', ''),
+                cache_version_key=selectors.SIDEBAR_COUNTS_GLOBAL_VERSION_KEY,
+                extra=extra,
+            )
+            return apply_partial_conditional_response(request, partial, etag)
+        return super().get(request, *args, **kwargs)
 
     def get_queryset(self):
         self.base_queryset = selectors.get_active_maintenance_requests(
@@ -1173,6 +1237,36 @@ class SparePartRequestListView(LoginRequiredMixin, ListView):
     template_name = 'requests_spare_part_list.html'
     context_object_name = 'objects'
     paginate_by = 10
+
+    def get(self, request, *args, **kwargs):
+        if request.headers.get('HX-Request') == 'true':
+            response = super().get(request, *args, **kwargs)
+            if response.status_code != 200:
+                return response
+            context = getattr(response, 'context_data', None)
+            if context is None:
+                return response
+            partial = render(
+                request,
+                'partials/spare_part_list_results.html',
+                context,
+            )
+            user_version_key = '{}:{}'.format(
+                selectors.SIDEBAR_COUNTS_USER_VERSION_KEY_PREFIX,
+                request.user.pk,
+            )
+            extra = 'user_version={};{}'.format(
+                cache.get(user_version_key) or 1,
+                request.META.get('QUERY_STRING', ''),
+            )
+            etag = build_strong_etag(
+                user=request.user,
+                normalized_query=request.META.get('QUERY_STRING', ''),
+                cache_version_key=selectors.SIDEBAR_COUNTS_GLOBAL_VERSION_KEY,
+                extra=extra,
+            )
+            return apply_partial_conditional_response(request, partial, etag)
+        return super().get(request, *args, **kwargs)
 
     def get_queryset(self):
         self.base_queryset = selectors.get_active_spare_part_requests(

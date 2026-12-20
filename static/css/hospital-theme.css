@@ -1387,6 +1387,85 @@ body.sidebar-mini .hospital-messages {
   transition: opacity 0.15s ease;
 }
 
+.skeleton-card {
+  min-height: 120px;
+  border-radius: 10px;
+  background: linear-gradient(90deg, #EEF2F7 25%, #F8FAFC 50%, #EEF2F7 75%);
+  background-size: 200% 100%;
+  animation: hmms-skeleton-pulse 1.25s ease-in-out infinite;
+  padding: 18px;
+}
+
+.skeleton-chart {
+  min-height: 260px;
+}
+
+.skeleton-table {
+  min-height: 180px;
+  margin-bottom: 24px;
+}
+
+.skeleton-line {
+  display: block;
+  height: 12px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.32);
+  margin-bottom: 12px;
+}
+
+.skeleton-line-lg {
+  width: 55%;
+  height: 18px;
+}
+
+.skeleton-line-sm {
+  width: 32%;
+}
+
+.skeleton-section {
+  direction: rtl;
+}
+
+@keyframes hmms-skeleton-pulse {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+#circuit-recovery-banner {
+  position: fixed;
+  bottom: 18px;
+  left: 18px;
+  z-index: 1085;
+  display: none;
+  direction: rtl;
+  align-items: center;
+  gap: 12px;
+  max-width: calc(100vw - 36px);
+  border: 1px solid #F59E0B;
+  border-right: 4px solid #D97706;
+  border-radius: 10px;
+  background: rgba(255, 251, 235, 0.98);
+  color: #92400E;
+  box-shadow: 0 10px 24px rgba(146, 64, 14, 0.14);
+  padding: 9px 12px;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+#circuit-recovery-banner.is-visible {
+  display: flex;
+}
+
+#circuit-reprobe-button {
+  border: 0;
+  border-radius: 6px;
+  background: #0F766E;
+  color: #FFFFFF;
+  padding: 6px 10px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
 /* Login Page */
 .hospital-login-page {
   min-height: 100vh;

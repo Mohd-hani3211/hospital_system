@@ -1,0 +1,19 @@
+<div class="dashboard-section">
+  <div class="row">
+    <div class="col-12 col-xl col-md-6 mb-4">
+      <div class="card hospital-kpi-card h-100"><div class="card-body text-right"><span class="kpi-icon bg-primary mb-3"><i class="material-icons">assignment</i></span><p class="text-muted mb-1">إجمالي الطلبات</p><div class="kpi-value">{{ kpis.total_maintenance }}</div></div></div>
+    </div>
+    <div class="col-12 col-xl col-md-6 mb-4">
+      <div class="card hospital-kpi-card h-100"><div class="card-body text-right"><span class="kpi-icon bg-warning mb-3"><i class="material-icons">pending_actions</i></span><p class="text-muted mb-1">الطلبات النشطة</p><div class="kpi-value">{{ kpis.active_maintenance }}</div></div></div>
+    </div>
+    <div class="col-12 col-xl col-md-6 mb-4">
+      <div class="card hospital-kpi-card h-100"><div class="card-body text-right"><span class="kpi-icon bg-success mb-3"><i class="material-icons">task_alt</i></span><p class="text-muted mb-1">الطلبات المكتملة</p><div class="kpi-value">{{ kpis.completed_maintenance }}</div></div></div>
+    </div>
+    <div class="col-12 col-xl col-md-6 mb-4">
+      <div class="card hospital-kpi-card h-100"><div class="card-body text-right"><span class="kpi-icon bg-danger mb-3"><i class="material-icons">priority_high</i></span><p class="text-muted mb-1">الطلبات المتأخرة</p><div class="kpi-value">{{ kpis.delayed_requests }}</div></div></div>
+    </div>
+    <div class="col-12 col-xl col-md-6 mb-4">
+      <div class="card hospital-kpi-card h-100"><div class="card-body text-right"><span class="kpi-icon bg-primary mb-3"><i class="material-icons">timer</i></span><p class="text-muted mb-1">متوسط زمن الإنجاز</p><div class="kpi-value" style="font-size:1.25rem;">{{ kpis.avg_completion_time }}</div></div></div>
+    </div>
+  </div>
+</div>
