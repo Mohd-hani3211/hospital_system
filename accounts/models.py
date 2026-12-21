@@ -9,7 +9,7 @@ from hospital_units.models import Department
 
 class Specialty(models.Model):
     name = models.CharField(max_length=50, db_index=True, verbose_name="اسم التخصص")
-    description = models.CharField(max_length=50, null=True, verbose_name="وصف التخصص")
+    description = models.CharField(max_length=50, null=True, blank=True, verbose_name="وصف التخصص")
 
     def __str__(self):
         return self.name

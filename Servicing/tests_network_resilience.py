@@ -1,0 +1,149 @@
+from pathlib import Path
+
+from django.conf import settings
+from django.contrib.auth import get_user_model
+from django.core.cache import cache
+from django.test import TestCase
+from django.urls import reverse
+
+LICENSE_STATUS_CACHE_KEY = "licensing:system_status:valid"
+
+
+class NetworkResilienceAssetsAndTemplatesTests(TestCase):
+    def setUp(self):
+        cache.delete(LICENSE_STATUS_CACHE_KEY)
+
+    def tearDown(self):
+        cache.delete(LICENSE_STATUS_CACHE_KEY)
+
+    def test_network_resilience_js_exists_and_contains_required_guards(self):
+        script_path = Path(settings.BASE_DIR) / "static" / "js" / "network-resilience.js"
+        self.assertTrue(script_path.exists())
+        content = script_path.read_text(encoding="utf-8")
+
+        # Internal navigation feedback
+        self.assertIn("4000", content)
+        self.assertIn("global-loading-bar", content)
+        self.assertIn("network-status-toast", content)
+        self.assertIn("الشبكة بطيئة، جاري تحميل الصفحة...", content)
+        self.assertIn("pageshow", content)
+        self.assertIn("beforeunload", content)
+        self.assertIn("visibilitychange", content)
+
+        # Form offline guard & slow/timeout handling with unlock
+        self.assertIn("navigator.onLine", content)
+        self.assertIn("preventDefault", content)
+        self.assertIn("stopImmediatePropagation", content)
+        self.assertIn("6000", content)
+        self.assertIn("25000", content)
+        self.assertIn("dataset.submitting", content)
+        self.assertIn("data-submitter-clone", content)
+        self.assertIn("wasDisabled", content)
+        self.assertIn("is-loading", content)
+        self.assertIn("aria-busy", content)
+
+        # Online/offline banner & connection quality check
+        self.assertIn("connection-status-banner", content)
+        self.assertIn("online", content)
+        self.assertIn("offline", content)
+        self.assertIn("navigator.connection", content)
+        self.assertIn("slow-2g", content)
+        self.assertIn("2g", content)
+        self.assertIn("saveData", content)
+
+        # Resilient fetch wrapper
+        self.assertIn("window.servicingFetch", content)
+        self.assertIn("AbortController", content)
+        self.assertIn("15000", content)
+        self.assertIn("isTimeout", content)
+        self.assertIn("TimeoutError", content)
+
+    def test_global_search_js_uses_servicing_fetch_and_slow_network_message(self):
+        script_path = Path(settings.BASE_DIR) / "static" / "js" / "global-search.js"
+        self.assertTrue(script_path.exists())
+        content = script_path.read_text(encoding="utf-8")
+        self.assertIn("servicingFetch", content)
+        self.assertIn("الشبكة بطيئة، تعذّر إكمال البحث", content)
+
+    def test_login_page_includes_network_resilience_script(self):
+        response = self.client.get(reverse("login"))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "js/network-resilience.js")
+
+    def test_authenticated_base_page_includes_network_resilience_script(self):
+        user_model = get_user_model()
+        user = user_model.objects.create_superuser(
+            username="netresilienceadmin",
+            email="netresilience@example.com",
+            password="StrongPassword123!",
+        )
+        self.client.force_login(user)
+        cache.set(LICENSE_STATUS_CACHE_KEY, True, timeout=300)
+
+        response = self.client.get(reverse("roles"))
+        self.assertEqual(response.status_code, 200)
+        self.assertTemplateUsed(response, "base.html")
+        self.assertContains(response, "js/network-resilience.js")
+
+    def test_hospital_theme_css_defines_network_status_styles(self):
+        css_path = Path(settings.BASE_DIR) / "static" / "css" / "hospital-theme.css"
+        self.assertTrue(css_path.exists())
+        content = css_path.read_text(encoding="utf-8")
+        self.assertIn("#network-status-toast", content)
+        self.assertIn("#connection-status-banner", content)
+        for state_class in (
+            ".is-visible",
+            ".is-warning",
+            ".is-error",
+            ".is-info",
+            ".is-offline",
+            ".is-online",
+            ".is-slow",
+        ):
+            self.assertIn(state_class, content)
+
+    def test_service_worker_navigation_timeout_and_security_exclusions(self):
+        sw_path = Path(settings.BASE_DIR) / "templates" / "pwa" / "sw.js"
+        self.assertTrue(sw_path.exists())
+        content = sw_path.read_text(encoding="utf-8")
+
+        self.assertIn("servicing-static-v2", content)
+        self.assertIn("AbortController", content)
+        self.assertIn("18000", content)
+        self.assertIn("/offline/", content)
+        self.assertIn("CLEAR_CACHES", content)
+
+        for sensitive_path in (
+            "/accounts/login/",
+            "/accounts/logout/",
+            "/licensing/",
+            "/accounts/backups/",
+            "/admin/",
+            "/manifest.webmanifest",
+            "/sw.js",
+        ):
+            self.assertIn(sensitive_path, content)
+        self.assertIn("application/json", content)
+        self.assertIn("xmlhttprequest", content)
+
+    def test_nginx_gzip_configuration(self):
+        nginx_path = Path(settings.BASE_DIR) / "nginx" / "default.conf"
+        self.assertTrue(nginx_path.exists())
+        content = nginx_path.read_text(encoding="utf-8")
+
+        self.assertIn("gzip on;", content)
+        self.assertIn("gzip_comp_level 5;", content)
+        self.assertIn("gzip_min_length 1024;", content)
+        self.assertIn("gzip_vary on;", content)
+        self.assertIn("gzip_types", content)
+        for mime_type in (
+            "text/plain",
+            "text/css",
+            "application/json",
+            "application/javascript",
+            "text/xml",
+            "application/xml",
+            "text/javascript",
+            "image/svg+xml",
+        ):
+            self.assertIn(mime_type, content)

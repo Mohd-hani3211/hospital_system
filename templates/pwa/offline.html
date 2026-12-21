@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#0F766E">
+  <title>انقطع الاتصال بالخادم — نظام إدارة الصيانة الطبية</title>
+  <style>
+    :root {
+      --teal: #0F766E;
+      --teal-hover: #0D5E58;
+      --teal-soft: #CCFBF1;
+      --slate: #0F172A;
+      --slate-muted: #475569;
+      --bg: #F8FAFC;
+      --surface: #FFFFFF;
+      --border: #E2E8F0;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 1.5rem;
+      background-color: var(--bg);
+      background-image:
+        radial-gradient(circle at top left, rgba(15, 118, 110, 0.08), transparent 45%),
+        radial-gradient(circle at bottom right, rgba(15, 23, 42, 0.06), transparent 45%);
+      color: var(--slate);
+      font-family: system-ui, -apple-system, "Segoe UI", Tahoma, Arial, sans-serif;
+      line-height: 1.7;
+    }
+
+    .card {
+      width: 100%;
+      max-width: 460px;
+      background-color: var(--surface);
+      border: 1px solid var(--border);
+      border-top: 5px solid var(--teal);
+      border-radius: 16px;
+      padding: 2.25rem 1.75rem;
+      text-align: center;
+      box-shadow: 0 12px 32px rgba(15, 23, 42, 0.08);
+    }
+
+    .emblem {
+      width: 76px;
+      height: 76px;
+      margin: 0 auto 1.25rem;
+      border-radius: 20px;
+      background-color: var(--teal);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 8px 20px rgba(15, 118, 110, 0.22);
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+      padding: 0.25rem 0.85rem;
+      margin-bottom: 1rem;
+      border-radius: 9999px;
+      background-color: var(--teal-soft);
+      color: var(--teal);
+      font-size: 0.85rem;
+      font-weight: 700;
+    }
+
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background-color: var(--teal);
+    }
+
+    h1 {
+      font-size: 1.4rem;
+      font-weight: 700;
+      color: var(--slate);
+      margin-bottom: 0.65rem;
+    }
+
+    p {
+      font-size: 0.98rem;
+      color: var(--slate-muted);
+      margin-bottom: 1.75rem;
+    }
+
+    .retry-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.5rem;
+      width: 100%;
+      padding: 0.85rem 1.5rem;
+      border: none;
+      border-radius: 10px;
+      background-color: var(--teal);
+      color: #FFFFFF;
+      font-family: inherit;
+      font-size: 1rem;
+      font-weight: 700;
+      cursor: pointer;
+      transition: background-color 0.15s ease, transform 0.1s ease;
+    }
+
+    .retry-btn:hover {
+      background-color: var(--teal-hover);
+    }
+
+    .retry-btn:active {
+      transform: translateY(1px);
+    }
+
+    .retry-btn:focus-visible {
+      outline: 3px solid rgba(15, 118, 110, 0.35);
+      outline-offset: 2px;
+    }
+
+    .status-note {
+      margin-top: 1rem;
+      font-size: 0.82rem;
+      color: var(--slate-muted);
+    }
+  </style>
+</head>
+<body>
+  <main class="card" role="main">
+    <div class="emblem" aria-hidden="true">
+      <svg width="44" height="44" viewBox="0 0 44 44" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <rect x="4" y="4" width="36" height="36" rx="10" fill="#0F172A"/>
+        <rect x="18.5" y="11" width="7" height="22" rx="2" fill="#FFFFFF"/>
+        <rect x="11" y="18.5" width="22" height="7" rx="2" fill="#FFFFFF"/>
+      </svg>
+    </div>
+
+    <div class="badge">
+      <span class="dot" aria-hidden="true"></span>
+      <span>نظام إدارة الصيانة الطبية</span>
+    </div>
+
+    <h1>انقطع الاتصال بالخادم المحلي للمستشفى</h1>
+    <p>
+      تعذر الوصول إلى شبكة المستشفى الداخلية في الوقت الحالي. يرجى التحقق من اتصال الشبكة ثم المحاولة مرة أخرى.
+    </p>
+
+    <button type="button" id="retry-button" class="retry-btn">
+      إعادة المحاولة
+    </button>
+
+    <p class="status-note" id="connection-status">
+      سيتم إعادة تحميل الصفحة تلقائياً عند استعادة الاتصال بالشبكة.
+    </p>
+  </main>
+
+  <script>
+    (function () {
+      var retryBtn = document.getElementById('retry-button');
+      var statusNote = document.getElementById('connection-status');
+
+      if (retryBtn) {
+        retryBtn.addEventListener('click', function () {
+          window.location.reload();
+        });
+      }
+
+      window.addEventListener('online', function () {
+        if (statusNote) {
+          statusNote.textContent = 'تمت استعادة الاتصال، جارٍ إعادة التحميل...';
+        }
+        window.location.reload();
+      });
+    })();
+  </script>
+</body>
+</html>

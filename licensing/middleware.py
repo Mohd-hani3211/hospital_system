@@ -24,7 +24,11 @@ EXEMPT_PATH_PREFIXES = (
     '/accounts/logout/',
     '/admin/login/',
     '/static/',
+    '/static/pwa/',
     '/media/',
+    '/manifest.webmanifest',
+    '/sw.js',
+    '/offline/',
 )
 
 

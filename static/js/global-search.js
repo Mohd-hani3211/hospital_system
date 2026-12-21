@@ -135,7 +135,9 @@
     var requestUrl = new URL(url, window.location.origin);
     requestUrl.searchParams.set('q', query);
 
-    fetch(requestUrl.toString(), {
+    var fetchFn = typeof window.servicingFetch === 'function' ? window.servicingFetch : fetch;
+
+    fetchFn(requestUrl.toString(), {
       method: 'GET',
       credentials: 'same-origin',
       headers: { 'X-Requested-With': 'XMLHttpRequest' },
@@ -156,7 +158,11 @@
         renderResults(root, data.results || []);
       })
       .catch(function (error) {
-        if (error.name === 'AbortError') {
+        if (error && error.name === 'AbortError' && !error.isTimeout) {
+          return;
+        }
+        if (error && (error.isTimeout || error.name === 'TimeoutError' || error.name === 'TypeError')) {
+          showMessage(root, 'الشبكة بطيئة، تعذّر إكمال البحث', 'is-error');
           return;
         }
         showMessage(root, 'تعذر تنفيذ البحث الآن', 'is-error');
@@ -170,6 +176,7 @@
 
   function scheduleSearch(root) {
     var state = getState(root);
+    abortPrevious(state);
     if (state.timer) {
       window.clearTimeout(state.timer);
     }

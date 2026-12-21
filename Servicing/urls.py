@@ -19,10 +19,13 @@ from django.conf import settings
 from django.conf.urls.static import static
 from django.urls import path,include
 from maintenance import views as maintenance_views
-from . import error_views
+from . import error_views, pwa_views
 
 urlpatterns = [
     path('admin/', admin.site.urls),
+    path('manifest.webmanifest', pwa_views.webmanifest_view, name='pwa_manifest'),
+    path('sw.js', pwa_views.service_worker_view, name='pwa_service_worker'),
+    path('offline/', pwa_views.offline_view, name='pwa_offline'),
     path('notifications/', maintenance_views.notifications_list, name='notifications_list'),
     path('notifications/<int:pk>/read/', maintenance_views.mark_notification_as_read, name='mark_notification_as_read'),
     path('notifications/read-all/', maintenance_views.mark_all_notifications_as_read, name='mark_all_notifications_as_read'),
