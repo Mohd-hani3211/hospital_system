@@ -1352,6 +1352,44 @@ body.sidebar-mini .hospital-messages {
   }
 }
 
+#sidebar-pwa-install-item[hidden] {
+  display: none !important;
+}
+
+#sidebar-pwa-install-button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  direction: rtl;
+  text-align: right;
+  cursor: pointer;
+}
+
+#sidebar-pwa-install-button p {
+  margin: 0;
+}
+
+#hmms-ios-install-toast {
+  position: fixed;
+  bottom: 18px;
+  left: 50%;
+  z-index: 1090;
+  max-width: min(420px, calc(100vw - 24px));
+  transform: translateX(-50%);
+  direction: rtl;
+  border: 1px solid #99F6E4;
+  border-right: 4px solid #0F766E;
+  border-radius: 12px;
+  background: rgba(240, 253, 250, 0.98);
+  color: #134E4A;
+  box-shadow: 0 12px 28px rgba(15, 23, 42, 0.16);
+  padding: 10px 14px;
+  font-size: 0.86rem;
+  font-weight: 700;
+  line-height: 1.55;
+  text-align: right;
+}
+
 .draft-restored-banner {
   position: fixed;
   bottom: 18px;
@@ -2324,6 +2362,7 @@ body.sidebar-mini .hospital-messages {
     background: rgba(15, 23, 42, .45);
     z-index: 1030;
     cursor: pointer;
+    touch-action: none;
   }
 
   html.nav-open .sidebar-mobile-overlay,
@@ -3772,12 +3811,63 @@ body.sidebar-mini .hospital-messages {
   padding: 12px 14px;
 }
 
+/* Override Material Dashboard's global `svg { touch-action: none }` (from bundled jVectorMap CSS)
+   so SVGs such as Chartist charts never block vertical touch scrolling on mobile. */
+svg {
+  touch-action: pan-y;
+}
+
+.jvectormap-container,
+.jvectormap-container svg {
+  touch-action: none;
+}
+
 .dashboard-chart {
   min-height: 260px;
 }
 
 .dashboard-chart .ct-chart {
   height: 250px;
+  overflow: visible;
+}
+
+.dashboard-page,
+.dashboard-section,
+.dashboard-chart,
+.dashboard-chart .card-header,
+.dashboard-chart .card-body,
+.dashboard-chart .ct-chart,
+.ct-chart,
+#maintenanceTimelineChart,
+#maintenanceStatusChart,
+#departmentChart,
+#topEngineersChart {
+  touch-action: pan-y !important;
+}
+
+.dashboard-chart .ct-chart svg,
+.dashboard-chart .ct-chart svg *,
+.ct-chart svg,
+.ct-chart svg * {
+  pointer-events: none !important;
+  touch-action: pan-y !important;
+}
+
+.dashboard-chart .ct-chart svg foreignObject,
+.ct-chart svg foreignObject {
+  pointer-events: none !important;
+  touch-action: pan-y !important;
+}
+
+@media (max-width: 991.98px) {
+  .main-panel,
+  .dashboard-page,
+  .dashboard-chart,
+  .dashboard-chart .card-body,
+  .dashboard-chart .ct-chart {
+    overflow-y: visible;
+    touch-action: pan-y !important;
+  }
 }
 
 .dashboard-table th,

@@ -241,6 +241,13 @@
         </a>
       </li>
 
+      <li class="nav-item" id="sidebar-pwa-install-item" hidden>
+        <button type="button" class="nav-link border-0 bg-transparent text-right w-100" id="sidebar-pwa-install-button">
+          <i class="material-icons" aria-hidden="true">system_update_alt</i>
+          <p>تثبيت التطبيق</p>
+        </button>
+      </li>
+
       {% if can_manage_system_setup or role_perms.can_view_audit_log or role_perms.can_view_audit_logs or role_perms.can_manage_backups or role_perms.can_manage_system_settings %}
         <li class="nav-item">
           <a class="nav-link" data-toggle="collapse" href="#adminMenu">

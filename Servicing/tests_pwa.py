@@ -113,7 +113,7 @@ class PWAServiceWorkerAndOfflineTests(PWATestMixin, TestCase):
         self.assertEqual(response['Cache-Control'], 'no-cache, no-store, must-revalidate')
 
         content = response.content.decode('utf-8')
-        self.assertIn('servicing-static-v5', content)
+        self.assertIn('servicing-static-v8', content)
         self.assertIn('CLEAR_CACHES', content)
         for sensitive_path in (
             '/accounts/login/',
@@ -203,3 +203,56 @@ class PWAAssetsAndTemplatesTests(PWATestMixin, TestCase):
         response = self.client.get(reverse('profile'))
         self.assertEqual(response.status_code, 200)
         self._assert_pwa_head_and_script(response)
+
+    def test_sidebar_install_item_and_mobile_pwa_wiring_exist(self):
+        user = self._create_authenticated_user('pwa_sidebar_user')
+        self.client.force_login(user)
+        cache.set(LICENSE_STATUS_CACHE_KEY, True, timeout=300)
+
+        response = self.client.get(reverse('profile'))
+        content = response.content.decode('utf-8')
+        self.assertIn('id="sidebar-pwa-install-item"', content)
+        self.assertIn('id="sidebar-pwa-install-button"', content)
+        self.assertIn('تثبيت التطبيق', content)
+
+        pwa_script = (
+            Path(settings.BASE_DIR) / "static" / "js" / "pwa.js"
+        ).read_text(encoding="utf-8")
+        self.assertIn("sidebar-pwa-install-item", pwa_script)
+        self.assertIn("beforeinstallprompt", pwa_script)
+        self.assertIn("appinstalled", pwa_script)
+        self.assertIn("android-app://", pwa_script)
+        self.assertIn("إضافة إلى الشاشة الرئيسية", pwa_script)
+
+    def test_mobile_sidebar_and_chart_touch_css_is_present(self):
+        css = (
+            Path(settings.BASE_DIR) / "static" / "css" / "hospital-theme.css"
+        ).read_text(encoding="utf-8")
+        self.assertIn("touch-action: pan-y !important;", css)
+        self.assertIn(".dashboard-chart .ct-chart", css)
+        self.assertIn(".sidebar-mobile-overlay", css)
+        self.assertIn("touch-action: none;", css)
+
+        charts = (
+            Path(settings.BASE_DIR) / "maintenance" / "templates" /
+            "partials" / "dashboard_charts.html"
+        ).read_text(encoding="utf-8")
+        self.assertIn("onlyInteger:true", charts)
+        self.assertIn("axisY:", charts)
+        self.assertIn("#maintenanceTimelineChart", css)
+        self.assertIn("#maintenanceStatusChart", css)
+        self.assertIn("#departmentChart", css)
+        self.assertIn("#topEngineersChart", css)
+        self.assertIn("pointer-events: none !important;", css)
+        self.assertIn("svg {\n  touch-action: pan-y;\n}", css)
+        self.assertIn("allowVerticalScroll", charts)
+        self.assertIn("bindScrollFix", charts)
+
+    def test_mobile_sidebar_uses_click_and_not_pointerdown(self):
+        base_template = (
+            Path(settings.BASE_DIR) / "templates" / "base.html"
+        ).read_text(encoding="utf-8")
+        self.assertNotIn('addEventListener("pointerdown"', base_template)
+        self.assertIn('addEventListener("click"', base_template)
+        self.assertIn('window.jQuery(document).off("click", ".navbar-toggler")', base_template)
+        self.assertIn('if (window.innerWidth >= 992)', base_template)

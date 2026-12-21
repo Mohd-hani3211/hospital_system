@@ -20,15 +20,36 @@
 <script>
 (function() {
   function chartData(id) { var node=document.getElementById(id); return node ? JSON.parse(node.textContent) : {labels:[],values:[]}; }
+  function allowVerticalScroll(selector) {
+    var container = document.querySelector(selector);
+    if (!container) return;
+    container.style.touchAction = "pan-y";
+    var cardBody = container.closest(".card-body");
+    if (cardBody) cardBody.style.touchAction = "pan-y";
+    container.querySelectorAll("svg").forEach(function(svg) {
+      svg.style.touchAction = "pan-y";
+      svg.style.pointerEvents = "none";
+      svg.querySelectorAll("foreignObject, *").forEach(function(node) {
+        node.style.touchAction = "pan-y";
+        node.style.pointerEvents = "none";
+      });
+    });
+  }
+  function bindScrollFix(chart, selector) {
+    allowVerticalScroll(selector);
+    if (chart && typeof chart.on === "function") {
+      chart.on("created", function() { allowVerticalScroll(selector); });
+    }
+  }
   function pie(selector, data) {
     var safe=data && data.values && data.values.length ? data : {labels:['لا توجد بيانات'],values:[1]};
-    new Chartist.Pie(selector,{labels:safe.labels,series:safe.values},{donut:true,donutWidth:34,labelInterpolationFnc:function(v){return v;}});
+    bindScrollFix(new Chartist.Pie(selector,{labels:safe.labels,series:safe.values},{donut:true,donutWidth:34,labelInterpolationFnc:function(v){return v;}}), selector);
   }
   function bar(selector, data) {
     var safe=data && data.values && data.values.length ? data : {labels:['لا توجد بيانات'],values:[0]};
-    new Chartist.Bar(selector,{labels:safe.labels,series:[safe.values]},{horizontalBars:true,seriesBarDistance:10,axisX:{onlyInteger:true,low:0},axisY:{offset:120}});
+    bindScrollFix(new Chartist.Bar(selector,{labels:safe.labels,series:[safe.values]},{horizontalBars:true,seriesBarDistance:10,axisX:{onlyInteger:true,low:0},axisY:{offset:120}}), selector);
   }
-  new Chartist.Line("#maintenanceTimelineChart",{labels:chartData("maintenance-timeline-data").labels||[],series:[chartData("maintenance-timeline-data").values||[]]},{fullWidth:true,chartPadding:{right:20,left:10},low:0,showArea:true,axisX:{showGrid:false}});
+  bindScrollFix(new Chartist.Line("#maintenanceTimelineChart",{labels:chartData("maintenance-timeline-data").labels||[],series:[chartData("maintenance-timeline-data").values||[]]},{fullWidth:true,chartPadding:{right:20,left:10},low:0,showArea:true,axisX:{showGrid:false},axisY:{onlyInteger:true,low:0,labelInterpolationFnc:function(value){return Math.max(0, Math.round(value));}}}), "#maintenanceTimelineChart");
   pie("#maintenanceStatusChart", chartData("maintenance-status-data"));
   bar("#departmentChart", chartData("department-data"));
   bar("#topEngineersChart", chartData("top-engineers-data"));

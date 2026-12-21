@@ -114,7 +114,7 @@ class NetworkResilienceAssetsAndTemplatesTests(TestCase):
         self.assertTrue(sw_path.exists())
         content = sw_path.read_text(encoding="utf-8")
 
-        self.assertIn("servicing-static-v5", content)
+        self.assertIn("servicing-static-v8", content)
         self.assertIn("AbortController", content)
         self.assertIn("18000", content)
         self.assertIn("/offline/", content)
@@ -177,7 +177,7 @@ class NetworkResilienceAssetsAndTemplatesTests(TestCase):
     def test_phase1_pwa_cache_name_and_logout_draft_cleanup_exist(self):
         sw_path = Path(settings.BASE_DIR) / "templates" / "pwa" / "sw.js"
         sw_content = sw_path.read_text(encoding="utf-8")
-        self.assertIn("servicing-static-v5", sw_content)
+        self.assertIn("servicing-static-v8", sw_content)
 
         pwa_path = Path(settings.BASE_DIR) / "static" / "js" / "pwa.js"
         pwa_content = pwa_path.read_text(encoding="utf-8")

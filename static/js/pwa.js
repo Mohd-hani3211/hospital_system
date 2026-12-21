@@ -14,6 +14,9 @@
       if (window.navigator && window.navigator.standalone === true) {
         return true;
       }
+      if (document.referrer && document.referrer.indexOf("android-app://") === 0) {
+        return true;
+      }
     } catch (e) {
       // Ignore matchMedia / navigator checks if unavailable.
     }
@@ -296,22 +299,121 @@
     document.body.appendChild(banner);
   }
 
+  function getSidebarInstallItem() {
+    return document.getElementById("sidebar-pwa-install-item");
+  }
+
+  function hideSidebarInstallItem() {
+    var item = getSidebarInstallItem();
+    if (item) {
+      item.hidden = true;
+    }
+  }
+
+  function showSidebarInstallItem() {
+    var item = getSidebarInstallItem();
+    if (item && !isStandaloneMode()) {
+      item.hidden = false;
+    }
+  }
+
+  function isIOSDevice() {
+    var ua = window.navigator.userAgent || "";
+    var isIOS = /iPad|iPhone|iPod/.test(ua);
+    var isIPadOS = window.navigator.platform === "MacIntel" &&
+      typeof window.navigator.maxTouchPoints === "number" &&
+      window.navigator.maxTouchPoints > 1;
+    return isIOS || isIPadOS;
+  }
+
+  function showIOSInstallToast() {
+    var toastId = "hmms-ios-install-toast";
+    var existing = document.getElementById(toastId);
+    if (existing) {
+      existing.remove();
+    }
+    var toast = document.createElement("aside");
+    toast.id = toastId;
+    toast.setAttribute("role", "status");
+    toast.setAttribute("dir", "rtl");
+    toast.setAttribute("aria-live", "polite");
+    toast.textContent = "لتثبيت التطبيق على iPhone: اضغط زر المشاركة ثم اختر «إضافة إلى الشاشة الرئيسية»";
+    document.body.appendChild(toast);
+    window.setTimeout(function () {
+      if (toast.parentNode) {
+        toast.parentNode.removeChild(toast);
+      }
+    }, 6500);
+  }
+
+  function setupSidebarInstallItem() {
+    var item = getSidebarInstallItem();
+    if (!item) {
+      return;
+    }
+    if (isStandaloneMode()) {
+      hideSidebarInstallItem();
+      return;
+    }
+
+    if (isIOSDevice()) {
+      showSidebarInstallItem();
+    }
+
+    var button = document.getElementById("sidebar-pwa-install-button");
+    if (button) {
+      button.addEventListener("click", function () {
+        if (isStandaloneMode()) {
+          hideSidebarInstallItem();
+          hideInstallBanner();
+          return;
+        }
+        if (deferredInstallPrompt) {
+          deferredInstallPrompt.prompt();
+          var choicePromise = deferredInstallPrompt.userChoice;
+          if (choicePromise && typeof choicePromise.then === "function") {
+            choicePromise
+              .then(function (choice) {
+                if (choice && choice.outcome === "dismissed") {
+                  markInstallDismissed();
+                  showSidebarInstallItem();
+                }
+              })
+              .catch(function () {
+                hideInstallBanner();
+              });
+          }
+          deferredInstallPrompt = null;
+          hideInstallBanner();
+          return;
+        }
+        if (isIOSDevice()) {
+          showIOSInstallToast();
+        }
+      });
+    }
+  }
+
   function setupInstallPrompt() {
-    if (isStandaloneMode() || isInstallDismissed()) {
+    if (isStandaloneMode()) {
       return;
     }
 
     window.addEventListener("beforeinstallprompt", function (event) {
       event.preventDefault();
-      if (isStandaloneMode() || isInstallDismissed()) {
+      if (isStandaloneMode()) {
         return;
       }
       deferredInstallPrompt = event;
-      showInstallBanner();
+      showSidebarInstallItem();
+      if (!isInstallDismissed()) {
+        showInstallBanner();
+      }
     });
 
     window.addEventListener("appinstalled", function () {
       deferredInstallPrompt = null;
+      hideSidebarInstallItem();
       hideInstallBanner();
     });
   }
@@ -335,6 +437,7 @@
   }
 
   registerServiceWorker();
+  setupSidebarInstallItem();
   setupInstallPrompt();
   setupLogoutCacheClear();
 })();

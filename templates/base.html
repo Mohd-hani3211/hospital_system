@@ -308,23 +308,79 @@ document.addEventListener("DOMContentLoaded", function() {
         });
     }
 
-    if (toggler) {
-        toggler.addEventListener("click", function() {
-            setTimeout(function() {
-                var isOpen = document.documentElement.classList.contains("nav-open");
-                document.body.classList.toggle("sidebar-mobile-open", isOpen);
-                toggler.setAttribute("aria-expanded", isOpen ? "true" : "false");
-            }, 20);
+    function openMobileSidebar() {
+        document.documentElement.classList.add("nav-open");
+        document.body.classList.add("sidebar-mobile-open");
+        if (toggler) {
+            toggler.classList.add("toggled");
+            toggler.setAttribute("aria-expanded", "true");
+        }
+        document.querySelectorAll(".close-layer").forEach(function(layer) {
+            layer.remove();
         });
     }
 
-    if (overlay) {
-        overlay.addEventListener("click", closeMobileSidebar);
+    function destroyMobilePerfectScrollbar() {
+        if (window.jQuery && window.innerWidth < 992) {
+            window.jQuery(".sidebar .sidebar-wrapper, .main-panel").each(function() {
+                var element = window.jQuery(this);
+                if (typeof element.perfectScrollbar === "function") {
+                    element.perfectScrollbar("destroy");
+                }
+            });
+        }
     }
+
+    if (window.jQuery) {
+        window.jQuery(document).off("click", ".navbar-toggler");
+        window.jQuery(".navbar-toggler").off("click");
+        window.jQuery(".close-layer").off("click");
+        destroyMobilePerfectScrollbar();
+    }
+
+    document.addEventListener("click", function(event) {
+        var toggleTarget = event.target.closest ? event.target.closest(".hospital-sidebar-toggle") : null;
+        var backdropTarget = event.target.closest ? event.target.closest(".sidebar-mobile-overlay, .close-layer") : null;
+        if (toggleTarget) {
+            if (window.innerWidth >= 992) {
+                return;
+            }
+            event.preventDefault();
+            event.stopPropagation();
+            event.stopImmediatePropagation();
+            if (document.documentElement.classList.contains("nav-open")) {
+                closeMobileSidebar();
+            } else {
+                openMobileSidebar();
+            }
+            return;
+        }
+        if (backdropTarget) {
+            event.preventDefault();
+            event.stopPropagation();
+            event.stopImmediatePropagation();
+            closeMobileSidebar();
+            if (overlay) {
+                overlay.setAttribute("aria-hidden", "true");
+            }
+        }
+    }, true);
+
+    document.addEventListener("click", function(event) {
+        var toggleTarget = event.target.closest ? event.target.closest(".hospital-sidebar-toggle") : null;
+        var backdropTarget = event.target.closest ? event.target.closest(".sidebar-mobile-overlay, .close-layer") : null;
+        if (toggleTarget || backdropTarget) {
+            event.preventDefault();
+            event.stopPropagation();
+            event.stopImmediatePropagation();
+        }
+    }, true);
 
     window.addEventListener("resize", function() {
         if (window.innerWidth >= 992) {
             closeMobileSidebar();
+        } else {
+            destroyMobilePerfectScrollbar();
         }
     });
 });

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'servicing-static-v5';
+const CACHE_NAME = 'servicing-static-v8';
 const NAV_TIMEOUT_MS = 18000;
 
 const PRECACHE_URLS = [
